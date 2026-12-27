@@ -2,7 +2,7 @@
 /**
  * GitHub Actions Workflow Validator — the primary SEO surface for the GHA tool.
  * Paste a GitHub Actions workflow and get YAML errors PLUS the dangerous
- * security misconfigurations that linters skip: pull_request_target + checkout,
+ * common security misconfigurations: pull_request_target + checkout,
  * script injection via ${{ github.* }}, unpinned third-party actions, and
  * over-broad permissions. 100% client-side — no server, no signup.
  *
@@ -51,6 +51,9 @@ const softwareApp = softwareAppLd({
   subCategory: 'CI/CD Security',
   featureList: [
     'Validate GitHub Actions workflow YAML for syntax and structure errors',
+    'Report unknown workflow, job and step keys and misspelled GitHub runner names',
+    'Report missing action versions and unknown context, step and matrix names in expressions',
+    'Report schedule time zones that do not exist',
     'Detect pull_request_target + checkout pwn-request risk',
     'Detect script injection via untrusted ${{ github.* }} expressions',
     'Flag third-party actions pinned to mutable tags instead of a commit SHA',
@@ -74,11 +77,11 @@ const pipeline = [
   },
   {
     title: 'Run the checks.',
-    body: 'Each security rule walks the model — looking for risky trigger + checkout pairs, untrusted expressions in run blocks, mutable action pins, and broad permissions.',
+    body: 'Each rule walks the model — looking for unknown keys, misspelled runner names, missing action versions, unknown context, step, and matrix names, risky trigger + checkout pairs, untrusted expressions in run blocks, mutable action pins, and broad permissions.',
   },
   {
     title: 'Rank by severity.',
-    body: 'Findings are graded high, medium, or low so the pwn-request and injection risks rise to the top, ahead of style nits.',
+    body: 'Findings are graded error, warning, or info and listed in that order, so an error such as a pwn request comes before the warnings and notes.',
   },
   {
     title: 'Show the fix.',
@@ -91,9 +94,9 @@ const checks = [
   {
     id: 'pwn-request',
     name: 'pull_request_target + checkout (pwn request)',
-    severity: 'High',
+    severity: 'Error',
     blurb:
-      'A pull_request_target workflow runs with the base repo\'s secrets and a read/write token, but can be triggered from any fork. Checking out and running the PR head executes untrusted code with your secrets.',
+      'A pull_request_target workflow runs with the base repo\'s secrets and a read/write token, even when the pull request comes from a fork. If it checks out and runs the PR head, untrusted code runs with your secrets. GitHub now blocks this by default in public repositories, but the protection can be switched off.',
     badLabel: '.github/workflows/ci.yml',
     bad: `# DANGEROUS — runs fork code with base-repo secrets
 on: pull_request_target
@@ -120,42 +123,45 @@ jobs:
   {
     id: 'script-injection',
     name: 'Script injection via ${{ github.* }}',
-    severity: 'High',
+    severity: 'Warning',
     blurb:
       'Interpolating an attacker-controllable value — a PR title, branch name, or issue body — directly into a run block lets that value break out of the string and execute as shell commands.',
     badLabel: 'step',
     bad: `# DANGEROUS — title is substituted into the shell verbatim
-- run: echo "Title: \${{ github.event.pull_request.title }}"
+- run: |
+    echo "Title: \${{ github.event.pull_request.title }}"
   # a title of  a"; rm -rf ~ #  runs as a command`,
     goodLabel: 'step',
     good: `# SAFE — pass through env, quote, treat as data
 - env:
     TITLE: \${{ github.event.pull_request.title }}
-  run: echo "Title: $TITLE"`,
+  run: |
+    echo "Title: $TITLE"`,
   },
   {
     id: 'unpinned-actions',
     name: 'Unpinned third-party actions',
-    severity: 'Medium',
+    severity: 'Warning',
     blurb:
       'A tag or branch reference (@v4, @main) is mutable — the action\'s maintainer, or anyone who compromises their account, can move it to new code that then runs in your pipeline with your token.',
-    badLabel: 'step',
+    badLabel: 'steps',
     bad: `# RISKY — mutable references can change under you
 - uses: some-org/deploy-action@v2
 - uses: another-org/setup@main`,
-    goodLabel: 'step',
+    goodLabel: 'steps',
     good: `# SAFE — pin to an immutable full commit SHA
 - uses: some-org/deploy-action@a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0  # v2.3.1
-- uses: another-org/setup@0f1e2d3c4b5a69788796a5b4c3d2e1f00112233  # main @ 2024-05`,
+- uses: another-org/setup@0f1e2d3c4b5a69788796a5b4c3d2e1f001122334  # main @ 2024-05`,
   },
   {
     id: 'broad-permissions',
     name: 'Over-broad GITHUB_TOKEN permissions',
-    severity: 'Medium',
+    severity: 'Warning',
     blurb:
       'permissions: write-all (or an omitted permissions block on a permissive default) hands every step a token that can push code, publish packages, and edit issues — far more than most jobs need.',
     badLabel: '.github/workflows/ci.yml',
     bad: `# RISKY — every job gets a fully privileged token
+on: push
 permissions: write-all
 jobs:
   test:
@@ -164,6 +170,7 @@ jobs:
       - run: ./run-tests.sh`,
     goodLabel: '.github/workflows/ci.yml',
     good: `# SAFE — least privilege, scoped to what's needed
+on: push
 permissions:
   contents: read
 jobs:
@@ -208,8 +215,8 @@ const severityCount = checks.length;
       <GhaValidatorPlayground />
       <ToolLede>
         Paste a <span class="code-mono text-ink" translate="no">GitHub Actions</span> workflow and get
-        its YAML errors plus the security misconfigurations ordinary linters skip — instantly, in your
-        browser. No install, no signup.
+        its YAML errors, wrong keys and names, and common security misconfigurations — instantly, in
+        your browser. No install, no signup.
       </ToolLede>
     </div>
   </section>
@@ -229,8 +236,10 @@ const severityCount = checks.length;
         </div>
         <div class="space-y-4">
           <p class="body-md text-pretty text-body">
-            <span class="code-mono text-ink" translate="no">actionlint</span> nails workflow syntax —
-            expression typing, job dependencies, even shellcheck on your
+            <span class="code-mono text-ink" translate="no">actionlint</span> checks more of the
+            workflow syntax than this tool does. Both look at context, step and matrix names in
+            expressions; only <span class="code-mono text-ink" translate="no">actionlint</span> also
+            checks types and functions, and can run shellcheck on your
             <span class="code-mono text-ink" translate="no">run</span> blocks. Keep using it. But a
             workflow can be perfectly valid YAML and still hand an attacker your secrets.
           </p>
@@ -257,9 +266,9 @@ const severityCount = checks.length;
             >.
           </p>
           <p class="body-md text-pretty text-body">
-            This validator checks both — the YAML <em>and</em> the security misconfigurations — so
-            you can validate a GitHub Actions workflow before push, with nothing to install and
-            nothing uploaded.
+            This validator checks the YAML, the keys and names in it, <em>and</em> common security
+            misconfigurations, so you can validate a GitHub Actions workflow before push, with nothing
+            to install and nothing uploaded.
           </p>
           <p class="body-sm text-mute">
             See the full list in <a class="link-inline" href="#checks">the security checks</a>, or
@@ -301,8 +310,8 @@ const severityCount = checks.length;
             <article class="card-soft p-6 sm:p-7">
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <h3 class="display-sm text-balance text-ink">{check.name}</h3>
-                <Badge variant={check.severity === 'High' ? 'high' : 'medium'}>
-                  {check.severity} severity
+                <Badge variant={check.severity === 'Error' ? 'high' : 'medium'}>
+                  Severity: {check.severity}
                 </Badge>
               </div>
               <p class="body-md mt-3 max-w-3xl text-pretty text-body">{check.blurb}</p>
@@ -329,7 +338,7 @@ const severityCount = checks.length;
           href={ghDocsPermissions}
           target="_blank"
           rel="noopener noreferrer">permissions reference</a
-        >. Pipe-to-shell and secrets-in-pull-request detection also run today, with more coming soon.
+        >. Pipe-to-shell and secrets-in-pull-request detection also run today.
       </p>
     </div>
   </section>
@@ -343,10 +352,11 @@ const severityCount = checks.length;
         <p class="eyebrow">Static Analysis</p>
         <p class="body-md mt-3 text-pretty text-body">
           A note on scope: this is a <strong class="font-medium text-ink">static analyser</strong> —
-          it reads your workflow without running it, so it catches the high-signal misconfiguration
-          patterns above and the YAML errors, but it does not execute jobs or resolve the live
-          contents of referenced actions. Treat a clean result as strong pre-push confidence, and
-          still pair it with <span class="code-mono text-ink" translate="no">actionlint</span>,
+          it reads your workflow without running it, so it looks for the misconfiguration patterns
+          above, YAML errors, and wrong keys and names, but it does not execute jobs, check shell
+          syntax, or resolve the live contents of referenced actions. A clean result means that it
+          found none of these problems, not that the workflow is safe or will succeed. Still pair it
+          with <span class="code-mono text-ink" translate="no">actionlint</span>,
           branch protections, and least-privilege defaults at the organisation level.
         </p>
       </div>

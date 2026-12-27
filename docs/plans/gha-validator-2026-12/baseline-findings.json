@@ -1,0 +1,338 @@
+{
+  "engine": "src/lib/gha-validator/engine.ts at main 9925d96",
+  "capturedOn": "2026-12-26",
+  "cases": [
+    {
+      "name": "example 1: Vulnerable workflow",
+      "input": "name: PR Build (insecure)\n\n# pull_request_target runs with a privileged token AND secrets.\non:\n  pull_request_target:\n    types: [opened, synchronize]\n\n# write-all grants the token every scope — far more than this job needs.\npermissions: write-all\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      # Checking out the PR head under pull_request_target executes\n      # attacker-controlled code with your write token: the \"pwn request\".\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n\n      # The PR title is attacker-controlled and is interpolated straight into\n      # the shell, so a crafted title can break out and run its own commands.\n      - name: Greet the contributor\n        run: echo \"Thanks for the PR titled ${{ github.event.pull_request.title }}\"\n\n      # Third-party action pinned to a mutable tag, not a commit SHA.\n      - uses: some-vendor/deploy-action@v2\n        with:\n          token: ${{ secrets.DEPLOY_TOKEN }}\n",
+      "result": {
+        "ok": true,
+        "findings": [
+          {
+            "id": "pull-request-target-checkout",
+            "severity": "error",
+            "title": "pull_request_target checks out untrusted PR code.",
+            "detail": "This workflow triggers on `pull_request_target` (privileged token + secrets) and checks out the pull request head. Any fork contributor can run arbitrary code with your repository’s write token — the classic “pwn request” vulnerability.",
+            "line": 17,
+            "remediation": "Do not check out PR head in `pull_request_target`. Use `pull_request` for untrusted code, or split into a privileged job (no checkout of PR code) and an unprivileged build job, and never expose secrets to checked-out PR code."
+          },
+          {
+            "id": "permissions-write-all",
+            "severity": "warning",
+            "title": "Top-level `permissions: write-all` is over-broad.",
+            "detail": "`write-all` grants the GITHUB_TOKEN write access to every scope (contents, packages, deployments, …). A single compromised step or action then inherits all of it.",
+            "line": 9,
+            "remediation": "Declare only the scopes you need, e.g. `permissions: { contents: read }`, and elevate per-job where a specific write is required."
+          },
+          {
+            "id": "script-injection",
+            "severity": "warning",
+            "title": "Untrusted input interpolated into a shell command.",
+            "detail": "An attacker-controlled GitHub context (such as a PR title, body, or branch name) is expanded directly inside a `run:` step. Because `${{ … }}` is substituted before the shell executes, a malicious value can inject and run arbitrary commands.",
+            "line": 24,
+            "remediation": "Pass the value through an environment variable instead of inline interpolation, e.g. set `env: { TITLE: ${{ github.event.pull_request.title }} }` and reference `\"$TITLE\"` in the script (quoted)."
+          },
+          {
+            "id": "unpinned-action",
+            "severity": "warning",
+            "title": "Third-party action “some-vendor/deploy-action@v2” is not pinned to a commit SHA.",
+            "detail": "This action is referenced by a mutable tag or branch (e.g. `@v4` or `@main`). The maintainer — or anyone who compromises the action — can repoint it to malicious code that runs with your workflow’s token and secrets.",
+            "line": 27,
+            "remediation": "Pin to a full 40-character commit SHA, e.g. `uses: some-vendor/…@<sha>`, and add a comment with the human-readable version. Tools like Dependabot can keep the SHA up to date."
+          },
+          {
+            "id": "unpinned-first-party-action",
+            "severity": "info",
+            "title": "First-party action “actions/checkout@v4” is pinned to a tag, not a SHA.",
+            "detail": "This action is maintained by GitHub, so the risk is lower, but tags and branches are still mutable. Pinning to a full commit SHA guarantees the exact code you reviewed runs every time.",
+            "line": 17,
+            "remediation": "Pin to a full 40-character commit SHA, e.g. `uses: actions/…@<sha>`, and add a comment with the human-readable version. Tools like Dependabot can keep the SHA up to date."
+          },
+          {
+            "id": "secrets-in-pull-request",
+            "severity": "info",
+            "title": "Secrets referenced in a pull_request-triggered workflow.",
+            "detail": "Workflows triggered by `pull_request` from a fork do not receive repository secrets by default. If this runs as `pull_request_target`, the secrets ARE available to untrusted PR code — make sure that is intended.",
+            "line": 29,
+            "remediation": "Confirm whether forks need these secrets. Prefer running secret-dependent steps on a trusted event (push, workflow_run) rather than untrusted PRs."
+          }
+        ],
+        "summary": {
+          "errors": 1,
+          "warnings": 3,
+          "infos": 2
+        }
+      }
+    },
+    {
+      "name": "example 2: Secure workflow",
+      "input": "name: CI\n\non:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\n\n# Least privilege: read-only token by default.\npermissions:\n  contents: read\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      # Pinned to a full commit SHA (v4.1.7) — immutable and reviewable.\n      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332\n\n      # Pinned to a full commit SHA (v4.0.3).\n      - uses: actions/setup-node@1e60f620b9541d16bece96c5465dc8ee9832be0b\n        with:\n          node-version: '20'\n\n      - name: Install dependencies\n        run: npm ci\n\n      - name: Run tests\n        run: npm test\n",
+      "result": {
+        "ok": true,
+        "findings": [],
+        "summary": {
+          "errors": 0,
+          "warnings": 0,
+          "infos": 0
+        }
+      }
+    },
+    {
+      "name": "example 3: Subtle warnings",
+      "input": "name: Release\n\non:\n  push:\n    tags: ['v*']\n\njobs:\n  release:\n    runs-on: ubuntu-latest\n    steps:\n      # Pinned action, good.\n      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332\n\n      # Third-party action tracking a BRANCH — moves whenever main does.\n      - uses: goreleaser/goreleaser-action@main\n        with:\n          version: latest\n\n      # Installs a release tool by piping the network straight into a shell.\n      - name: Install tooling\n        run: curl -sSfL https://example.com/install.sh | bash\n",
+      "result": {
+        "ok": true,
+        "findings": [
+          {
+            "id": "permissions-missing",
+            "severity": "warning",
+            "title": "No top-level `permissions:` — token defaults are broad.",
+            "detail": "Without an explicit `permissions:` block, the GITHUB_TOKEN inherits the repository/organization default, which can be read/write. Declaring least privilege limits the blast radius if a step is compromised.",
+            "line": 1,
+            "remediation": "Add a top-level `permissions: { contents: read }` (or `permissions: read-all`) and grant additional scopes only to the jobs that need them."
+          },
+          {
+            "id": "unpinned-action",
+            "severity": "warning",
+            "title": "Third-party action “goreleaser/goreleaser-action@main” is not pinned to a commit SHA.",
+            "detail": "This action is referenced by a mutable tag or branch (e.g. `@v4` or `@main`). The maintainer — or anyone who compromises the action — can repoint it to malicious code that runs with your workflow’s token and secrets.",
+            "line": 15,
+            "remediation": "Pin to a full 40-character commit SHA, e.g. `uses: goreleaser/…@<sha>`, and add a comment with the human-readable version. Tools like Dependabot can keep the SHA up to date."
+          },
+          {
+            "id": "pipe-to-shell",
+            "severity": "warning",
+            "title": "Piping a network download directly into a shell.",
+            "detail": "A `curl … | bash` / `wget … | sh` pattern executes whatever the remote server returns, with no integrity check. A compromised host, hijacked domain, or MITM lets an attacker run arbitrary code on the runner.",
+            "line": 21,
+            "remediation": "Download to a file, verify a checksum/signature, then execute — or install via a pinned, trusted action or package manager instead."
+          }
+        ],
+        "summary": {
+          "errors": 0,
+          "warnings": 3,
+          "infos": 0
+        }
+      }
+    },
+    {
+      "name": "seven mistakes (Done 1)",
+      "input": "name: ci\non: [push]\npermissions:\n  contents: read\njobs:\n  test:\n    runs-on: ubuntu-latst\n    steps:\n      - uses: actions/checkout\n      - run: npm test\n        working-dir: app\n      - nme: x\n        run: echo \"${{ github.evnt.name }} ${{ steps.nope.outputs.x }} ${{ matrix.os }}\"\n",
+      "result": {
+        "ok": true,
+        "findings": [],
+        "summary": {
+          "errors": 0,
+          "warnings": 0,
+          "infos": 0
+        }
+      }
+    },
+    {
+      "name": "six mistakes (Done 2)",
+      "input": "name: ci\non: [push]\npermissions:\n  contents: read\njobs:\n  test:\n    runs-on: ubuntu-latst\n    steps:\n      - uses: actions/checkout\n      - run: npm test\n        working-dir: app\n      - run: echo \"${{ github.evnt.name }}\"\n      - run: echo \"${{ steps.nope.outputs.x }}\"\n      - run: echo \"${{ matrix.os }}\"\n",
+      "result": {
+        "ok": true,
+        "findings": [],
+        "summary": {
+          "errors": 0,
+          "warnings": 0,
+          "infos": 0
+        }
+      }
+    },
+    {
+      "name": "security, flat steps",
+      "input": "name: t\non: pull_request_target\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n      - uses: some-org/x@main\n      - run: echo \"${{ github.event.pull_request.title }}\"\n",
+      "result": {
+        "ok": true,
+        "findings": [
+          {
+            "id": "pull-request-target-checkout",
+            "severity": "error",
+            "title": "pull_request_target checks out untrusted PR code.",
+            "detail": "This workflow triggers on `pull_request_target` (privileged token + secrets) and checks out the pull request head. Any fork contributor can run arbitrary code with your repository’s write token — the classic “pwn request” vulnerability.",
+            "line": 7,
+            "remediation": "Do not check out PR head in `pull_request_target`. Use `pull_request` for untrusted code, or split into a privileged job (no checkout of PR code) and an unprivileged build job, and never expose secrets to checked-out PR code."
+          },
+          {
+            "id": "permissions-missing",
+            "severity": "warning",
+            "title": "No top-level `permissions:` — token defaults are broad.",
+            "detail": "Without an explicit `permissions:` block, the GITHUB_TOKEN inherits the repository/organization default, which can be read/write. Declaring least privilege limits the blast radius if a step is compromised.",
+            "line": 1,
+            "remediation": "Add a top-level `permissions: { contents: read }` (or `permissions: read-all`) and grant additional scopes only to the jobs that need them."
+          },
+          {
+            "id": "unpinned-action",
+            "severity": "warning",
+            "title": "Third-party action “some-org/x@main” is not pinned to a commit SHA.",
+            "detail": "This action is referenced by a mutable tag or branch (e.g. `@v4` or `@main`). The maintainer — or anyone who compromises the action — can repoint it to malicious code that runs with your workflow’s token and secrets.",
+            "line": 10,
+            "remediation": "Pin to a full 40-character commit SHA, e.g. `uses: some-org/…@<sha>`, and add a comment with the human-readable version. Tools like Dependabot can keep the SHA up to date."
+          },
+          {
+            "id": "script-injection",
+            "severity": "warning",
+            "title": "Untrusted input interpolated into a shell command.",
+            "detail": "An attacker-controlled GitHub context (such as a PR title, body, or branch name) is expanded directly inside a `run:` step. Because `${{ … }}` is substituted before the shell executes, a malicious value can inject and run arbitrary commands.",
+            "line": 11,
+            "remediation": "Pass the value through an environment variable instead of inline interpolation, e.g. set `env: { TITLE: ${{ github.event.pull_request.title }} }` and reference `\"$TITLE\"` in the script (quoted)."
+          },
+          {
+            "id": "unpinned-first-party-action",
+            "severity": "info",
+            "title": "First-party action “actions/checkout@v4” is pinned to a tag, not a SHA.",
+            "detail": "This action is maintained by GitHub, so the risk is lower, but tags and branches are still mutable. Pinning to a full commit SHA guarantees the exact code you reviewed runs every time.",
+            "line": 7,
+            "remediation": "Pin to a full 40-character commit SHA, e.g. `uses: actions/…@<sha>`, and add a comment with the human-readable version. Tools like Dependabot can keep the SHA up to date."
+          }
+        ],
+        "summary": {
+          "errors": 1,
+          "warnings": 3,
+          "infos": 1
+        }
+      }
+    },
+    {
+      "name": "security, same steps under parallel",
+      "input": "name: t\non: pull_request_target\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - parallel:\n          - uses: actions/checkout@v4\n            with:\n              ref: ${{ github.event.pull_request.head.sha }}\n          - uses: some-org/x@main\n          - run: echo \"${{ github.event.pull_request.title }}\"\n",
+      "result": {
+        "ok": true,
+        "findings": [
+          {
+            "id": "step-missing-action",
+            "severity": "error",
+            "title": "Step 1 in job “a” has neither `uses` nor `run`.",
+            "detail": "A step must either run a shell command (`run:`) or invoke an action (`uses:`).",
+            "line": 7,
+            "remediation": "Add a `run:` command or a `uses:` action reference to the step."
+          },
+          {
+            "id": "permissions-missing",
+            "severity": "warning",
+            "title": "No top-level `permissions:` — token defaults are broad.",
+            "detail": "Without an explicit `permissions:` block, the GITHUB_TOKEN inherits the repository/organization default, which can be read/write. Declaring least privilege limits the blast radius if a step is compromised.",
+            "line": 1,
+            "remediation": "Add a top-level `permissions: { contents: read }` (or `permissions: read-all`) and grant additional scopes only to the jobs that need them."
+          },
+          {
+            "id": "script-injection",
+            "severity": "warning",
+            "title": "Untrusted input interpolated into a shell command.",
+            "detail": "An attacker-controlled GitHub context (such as a PR title, body, or branch name) is expanded directly inside a `run:` step. Because `${{ … }}` is substituted before the shell executes, a malicious value can inject and run arbitrary commands.",
+            "line": 12,
+            "remediation": "Pass the value through an environment variable instead of inline interpolation, e.g. set `env: { TITLE: ${{ github.event.pull_request.title }} }` and reference `\"$TITLE\"` in the script (quoted)."
+          }
+        ],
+        "summary": {
+          "errors": 1,
+          "warnings": 2,
+          "infos": 0
+        }
+      }
+    },
+    {
+      "name": "parallel",
+      "input": "on: push\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - parallel:\n          - run: npm run lint\n          - run: npm test\n",
+      "result": {
+        "ok": true,
+        "findings": [
+          {
+            "id": "step-missing-action",
+            "severity": "error",
+            "title": "Step 1 in job “a” has neither `uses` nor `run`.",
+            "detail": "A step must either run a shell command (`run:`) or invoke an action (`uses:`).",
+            "line": 8,
+            "remediation": "Add a `run:` command or a `uses:` action reference to the step."
+          }
+        ],
+        "summary": {
+          "errors": 1,
+          "warnings": 0,
+          "infos": 0
+        }
+      }
+    },
+    {
+      "name": "background then wait",
+      "input": "on: push\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - id: s\n        run: npm start\n        background: true\n      - wait: s\n",
+      "result": {
+        "ok": true,
+        "findings": [
+          {
+            "id": "step-missing-action",
+            "severity": "error",
+            "title": "Step 2 in job “a” has neither `uses` nor `run`.",
+            "detail": "A step must either run a shell command (`run:`) or invoke an action (`uses:`).",
+            "line": 11,
+            "remediation": "Add a `run:` command or a `uses:` action reference to the step."
+          }
+        ],
+        "summary": {
+          "errors": 1,
+          "warnings": 0,
+          "infos": 0
+        }
+      }
+    },
+    {
+      "name": "background then wait-all",
+      "input": "on: push\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - id: s\n        run: npm start\n        background: true\n      - wait-all:\n",
+      "result": {
+        "ok": true,
+        "findings": [
+          {
+            "id": "step-missing-action",
+            "severity": "error",
+            "title": "Step 2 in job “a” has neither `uses` nor `run`.",
+            "detail": "A step must either run a shell command (`run:`) or invoke an action (`uses:`).",
+            "line": 11,
+            "remediation": "Add a `run:` command or a `uses:` action reference to the step."
+          }
+        ],
+        "summary": {
+          "errors": 1,
+          "warnings": 0,
+          "infos": 0
+        }
+      }
+    },
+    {
+      "name": "background then cancel",
+      "input": "on: push\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - id: s\n        run: npm start\n        background: true\n      - cancel: s\n",
+      "result": {
+        "ok": true,
+        "findings": [
+          {
+            "id": "step-missing-action",
+            "severity": "error",
+            "title": "Step 2 in job “a” has neither `uses` nor `run`.",
+            "detail": "A step must either run a shell command (`run:`) or invoke an action (`uses:`).",
+            "line": 11,
+            "remediation": "Add a `run:` command or a `uses:` action reference to the step."
+          }
+        ],
+        "summary": {
+          "errors": 1,
+          "warnings": 0,
+          "infos": 0
+        }
+      }
+    },
+    {
+      "name": "time zone that does not exist",
+      "input": "on:\n  schedule:\n    - cron: \"0 9 * * *\"\n      timezone: Amercia/New_York\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+      "result": {
+        "ok": true,
+        "findings": [],
+        "summary": {
+          "errors": 0,
+          "warnings": 0,
+          "infos": 0
+        }
+      }
+    }
+  ]
+}

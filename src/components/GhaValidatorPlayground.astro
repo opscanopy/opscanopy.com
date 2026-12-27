@@ -15,7 +15,7 @@
  *
  * Runtime contract (imported lazily in the script):
  *   ../lib/gha-validator/engine →
- *     validate(yamlText: string) => ValidateResult
+ *     validate(yamlText: string, messages: Messages) => ValidateResult
  *       ValidateResult = {
  *         ok: boolean
  *         error?: string
@@ -31,9 +31,19 @@
  *       }
  *   ../lib/gha-validator/examples →
  *     examples: Array<{ id: string; label: string; yaml: string }>
+ *   ../lib/gha-validator/messages/load →
+ *     loadMessages(lang?: string) => Promise<Messages>
+ *       One dynamic import per language, so a visitor fetches one file; an
+ *       unknown language, or one that does not load, gives English.
+ *
+ * Languages: the new findings and the verdict follow the page's language; the
+ * rest of the playground is English everywhere. The frontmatter takes the texts
+ * from messages/all (every language, build only: never import it in the
+ * script) and writes `data-lang` on the section, which the script reads.
  *
  * All runtime-injected result markup is styled via :global(...) because
- * Astro scoped styles do not reach innerHTML-injected nodes.
+ * Astro scoped styles do not reach innerHTML-injected nodes. The verdict's
+ * scope lines have their own plain stylesheet, gha-validator-verdict.css.
  */
 // Build-time import of the same `examples` the client script loads lazily.
 // Used ONLY to server-render the example chips below, so the static HTML
@@ -43,13 +53,19 @@
 // state — so this adds nothing to the client bundle and cannot drift.
 import { examples as prerenderedExamples } from '../lib/gha-validator/examples';
 import { validate } from '../lib/gha-validator/engine';
+import { allMessages } from '../lib/gha-validator/messages/all';
 import { resultsHtml, resultSummary, EMPTY_HTML } from '../lib/gha-validator/render';
+import { DEFAULT_LOCALE, type Locale } from '../i18n/config';
+import './gha-validator-verdict.css';
 import ExampleChips from './playground/ExampleChips.astro';
 import EditorPane from './playground/EditorPane.astro';
 import RunHint from './playground/RunHint.astro';
 import SnapshotBar from './playground/SnapshotBar.astro';
 import ResultPanel from './playground/ResultPanel.astro';
 import CopyButton from './playground/CopyButton.astro';
+
+const lang: Locale = (Astro.currentLocale as Locale) ?? DEFAULT_LOCALE;
+const messages = allMessages[lang];
 
 /**
  * Server-rendered seed. The client re-validates the same example on boot, so
@@ -64,17 +80,17 @@ import CopyButton from './playground/CopyButton.astro';
  */
 const seedExample = prerenderedExamples[0];
 const seedYaml = seedExample?.yaml ?? '';
-const seedResult = seedExample ? validate(seedYaml) : null;
+const seedResult = seedExample ? validate(seedYaml, messages) : null;
 // A bundled example that fails to parse would be a bug, not a finding — fall
 // back to the shared empty state rather than server-rendering a parse error.
 const seedOk = seedResult && seedResult.ok !== false && !seedResult.error ? seedResult : null;
-const seedHtml = seedOk ? resultsHtml(seedOk) : EMPTY_HTML;
+const seedHtml = seedOk ? resultsHtml(seedOk, messages) : EMPTY_HTML;
 const seedSummary = seedOk ? resultSummary(seedOk).text : '';
 const seedError = Boolean(seedOk && resultSummary(seedOk).tone === 'error');
 const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 ---
 
-<section class="gha" aria-label="GitHub Actions Validator playground">
+<section class="gha" data-lang={lang} aria-label="GitHub Actions Validator playground">
   <div class="card shadow-float overflow-hidden rounded-lg">
     {/* ── Toolbar: example chips + Run now (paper) ─────────────────────── */}
     <div
@@ -400,12 +416,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     line-height: 20px;
     color: var(--color-ink);
   }
-  :global(.gha-success__sub) {
-    margin-top: 2px;
-    font-size: 13px;
-    line-height: 18px;
-    color: var(--color-mute);
-  }
 
   /* Empty state — generous, centered frame. */
   :global(.gha-empty) {
@@ -501,7 +511,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
   .gha-results :global(.gha-group__head) {
     color: var(--color-inverse-fg);
   }
-  .gha-results :global(.gha-success__sub),
   .gha-results :global(.gha-row__detail),
   .gha-results :global(.gha-fix__text) {
     color: var(--color-inverse-mute);
@@ -571,6 +580,8 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
   // The HTML builders are shared with the frontmatter's build-time seed —
   // one implementation, so the no-JS markup and the live markup never drift.
   import { resultsHtml, resultSummary, errorHtml, LOADING_HTML } from '../lib/gha-validator/render';
+  import { loadMessages } from '../lib/gha-validator/messages/load';
+  import type { Messages } from '../lib/gha-validator/messages/en';
   import type { ValidateResult } from '../lib/gha-validator/types';
 
   // CodeMirror (and the kit's plate theme, which imports @codemirror/view) is
@@ -579,7 +590,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
   // `EditorView` type above is erased at build time and ships no runtime code.
 
   type EngineModule = {
-    validate: (yamlText: string) => ValidateResult | Promise<ValidateResult>;
+    validate: (yamlText: string, messages: Messages) => ValidateResult | Promise<ValidateResult>;
   };
   type ExampleRaw = Record<string, unknown>;
   type Example = { id: string; label: string; yaml: string };
@@ -644,10 +655,15 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     container.innerHTML = errorHtml(message);
   }
 
-  function renderResults(container: HTMLElement, summary: HTMLElement, result: ValidateResult): void {
+  function renderResults(
+    container: HTMLElement,
+    summary: HTMLElement,
+    result: ValidateResult,
+    messages: Messages,
+  ): void {
     const { text, tone } = resultSummary(result);
     setSummary(summary, text, tone === 'error');
-    container.innerHTML = resultsHtml(result);
+    container.innerHTML = resultsHtml(result, messages);
   }
 
   /* ---- Share-state codec (self-contained; no engine dependency) ------------- */
@@ -705,9 +721,11 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     // outcomes are announced in ResultPanel's #gha-copy-status.
     wireCopyButtons(root, { status: copyStatus });
 
-    // Lazily load CodeMirror + the plate theme + the engine + examples (kept
+    // Lazily load CodeMirror + the plate theme + the engine + examples + the
+    // page's language (English when that file does not load; all of it kept
     // out of the initial path so the CM runtime code-splits into its own chunk).
     let engine: EngineModule;
+    let messages: Messages;
     let examples: Example[] = [];
     let makeEditor: (host: HTMLElement, doc: string) => EditorView;
     let setEditorDoc: (view: EditorView, doc: string) => void;
@@ -720,6 +738,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         { plate },
         engineMod,
         examplesMod,
+        pageMessages,
       ] = await Promise.all([
         import('@codemirror/state'),
         import('@codemirror/view'),
@@ -728,7 +747,9 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         import('../lib/playground-kit/cm-theme'),
         import('../lib/gha-validator/engine'),
         import('../lib/gha-validator/examples'),
+        loadMessages(root.dataset.lang),
       ]);
+      messages = pageMessages;
       engine = engineMod as unknown as EngineModule;
       examples = normaliseExamples((examplesMod as { examples?: unknown }).examples);
 
@@ -956,7 +977,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
       try {
         const doc = view.state.doc.toString();
-        const result = await Promise.resolve(engine.validate(doc));
+        const result = await Promise.resolve(engine.validate(doc, messages));
         // The server-rendered seed is not something the visitor typed.
         if (!seeded) recordToolLastInput('github-actions-validator', doc);
 
@@ -966,7 +987,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
           window.clearTimeout(errorHoldTimer);
           errorHoldTimer = window.setTimeout(() => void run({ live: true, showErrors: true }), ERROR_HOLD_MS);
         } else {
-          renderResults(resultsBox!, summaryEl!, result);
+          renderResults(resultsBox!, summaryEl!, result, messages);
           setShare(failed ? null : doc);
           if (!live && !seeded) {
             // Persist current state into the URL hash without a history entry.
