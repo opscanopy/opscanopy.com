@@ -81,8 +81,14 @@ still fails on every high/critical production advisory, except one listed in
 **`scripts/audit-allowlist.json`** with an id, package, reason and an `expires` date at
 most 45 days out — reserved for advisories with **no fixed version published**, where a
 floor bump is impossible. It also fails when an entry expires or matches nothing (the
-advisory was fixed: remove the entry and bump the floor). The allowlist is empty today.
-Its first entry, GHSA-ch52-4w7c-c8xp in `http-cache-semantics` (via astro, published
+advisory was fixed: remove the entry and bump the floor). Since 2026-12-27 it holds
+two entries, both for `domutils` 3.2.2 (GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr; via
+astro → svgo → css-select 6, which accepts only 3.x) and both expiring on 2027-02-10;
+remove them as soon as svgo accepts css-select 7, or css-select 6 accepts domutils 4.1.0.
+The floors of the same update sit in `package.json` `overrides`: `vite`, `zod`, `parse5`
+with the two `hast-util-*` packages that accept 8.x, and `undici` under `unifont` only,
+because wrangler's miniflare pins its own 7.x. The first entry the list ever had,
+GHSA-ch52-4w7c-c8xp in `http-cache-semantics` (via astro, published
 2026-10-03 against every version), lasted one day: 4.3.0 shipped the fix on 2026-10-04,
 astro's `^4.2.0` range already accepts it, and `package.json` `overrides` pins the floor
 at `^4.3.0` so a lockfile refresh can never fall back to a vulnerable release.
