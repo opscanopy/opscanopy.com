@@ -433,7 +433,9 @@ test's batch list.
 
 ### Localized pages
 
-Tool and blog pages have hand-translated copies under `src/pages/{de,es,fr,pt-br}/` that import the **same** playground components (playground UI strings are English in every locale — that's intentional). Any page-copy change (H1, lead, FAQ, JSON-LD) must ship to all 5 locales in the same commit, translated in each file's existing register, or the localized pages contradict the tool.
+Tool and blog pages have hand-translated copies under `src/pages/{de,es,fr,pt-br}/` that import the **same** playground components (playground UI strings are English in every locale — that's intentional). **One exception:** the GitHub Actions validator's newer findings (keys, names, versions, time zones) and its verdict are in the page's language. Their text lives in `src/lib/gha-validator/messages/{en,de,es,fr,pt-br}.ts`; the tool's older findings, severity words and summary stay English. Any page-copy change (H1, lead, FAQ, JSON-LD) must ship to all 5 locales in the same commit, translated in each file's existing register, or the localized pages contradict the tool.
+
+`src/lib/gha-validator/github-names.ts` holds every GitHub key, context and runner name that validator compares with. The Tech Lead keeps it: check it with every change to the tool, and when GitHub's changelog announces new workflow syntax or runner images. Compare both GitHub's docs page and its schema (links at the top of the file) and take the union, because neither is complete and an outdated key list turns a valid workflow into an error.
 
 ### Tests
 

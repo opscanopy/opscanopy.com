@@ -2,7 +2,7 @@
 /**
  * GitHub Actions Workflow Validator — the primary SEO surface for the GHA tool.
  * Paste a GitHub Actions workflow and get YAML errors PLUS the dangerous
- * security misconfigurations that linters skip: pull_request_target + checkout,
+ * common security misconfigurations: pull_request_target + checkout,
  * script injection via ${{ github.* }}, unpinned third-party actions, and
  * over-broad permissions. 100% client-side — no server, no signup.
  *
@@ -50,6 +50,9 @@ const softwareApp = softwareAppLd({
   subCategory: 'CI/CD Security',
   featureList: [
     'Valider le YAML d’un workflow GitHub Actions pour les erreurs de syntaxe et de structure',
+    'Signaler les clés inconnues du workflow, des jobs et des étapes, ainsi que les noms de runners GitHub mal écrits',
+    'Signaler les actions sans version et les noms inconnus de contextes, d’étapes et de variables de matrice dans les expressions',
+    'Signaler les fuseaux horaires de planification qui n’existent pas',
     'Détecter le risque de pwn-request pull_request_target + checkout',
     'Détecter l’injection de script via des expressions ${{ github.* }} non fiables',
     'Signaler les actions tierces épinglées à des tags mutables au lieu d’un SHA de commit',
@@ -73,11 +76,11 @@ const pipeline = [
   },
   {
     title: 'Exécuter les contrôles.',
-    body: 'Chaque règle de sécurité parcourt le modèle — à la recherche de paires déclencheur + checkout risquées, d’expressions non fiables dans les blocs run, d’épinglages d’actions mutables et de permissions trop larges.',
+    body: 'Chaque règle parcourt le modèle — à la recherche de clés inconnues, de noms de runners mal écrits, d’actions sans version, de noms inconnus de contextes, d’étapes et de variables de matrice, de paires déclencheur + checkout risquées, d’expressions non fiables dans les blocs run, d’épinglages d’actions mutables et de permissions trop larges.',
   },
   {
     title: 'Classer par gravité.',
-    body: 'Les résultats sont notés en gravité élevée, moyenne ou faible afin que les risques de pwn-request et d’injection remontent en tête, devant les détails de style.',
+    body: 'Les résultats sont classés Error, Warning ou Info et affichés dans cet ordre : une erreur comme une pwn request passe donc avant les avertissements et les remarques.',
   },
   {
     title: 'Montrer la correction.',
@@ -90,9 +93,9 @@ const checks = [
   {
     id: 'pwn-request',
     name: 'pull_request_target + checkout (pwn request)',
-    severity: 'High',
+    severity: 'Error',
     blurb:
-      'Un workflow pull_request_target s’exécute avec les secrets du dépôt de base et un jeton en lecture/écriture, mais peut être déclenché depuis n’importe quel fork. Extraire et exécuter le head de la PR fait exécuter du code non fiable avec vos secrets.',
+      'Un workflow pull_request_target s’exécute avec les secrets du dépôt de base et un jeton en lecture/écriture, même lorsque la pull request provient d’un fork. S’il extrait et exécute le head de la PR, du code non fiable s’exécute avec vos secrets. GitHub bloque désormais ce déclencheur par défaut dans les dépôts publics, mais cette protection peut être désactivée.',
     badLabel: '.github/workflows/ci.yml',
     bad: `# DANGEROUS — runs fork code with base-repo secrets
 on: pull_request_target
@@ -119,42 +122,45 @@ jobs:
   {
     id: 'script-injection',
     name: 'Script injection via ${{ github.* }}',
-    severity: 'High',
+    severity: 'Warning',
     blurb:
       'Interpoler une valeur contrôlable par un attaquant — un titre de PR, un nom de branche ou le corps d’un ticket — directement dans un bloc run permet à cette valeur de sortir de la chaîne et de s’exécuter comme des commandes shell.',
     badLabel: 'step',
     bad: `# DANGEROUS — title is substituted into the shell verbatim
-- run: echo "Title: \${{ github.event.pull_request.title }}"
+- run: |
+    echo "Title: \${{ github.event.pull_request.title }}"
   # a title of  a"; rm -rf ~ #  runs as a command`,
     goodLabel: 'step',
     good: `# SAFE — pass through env, quote, treat as data
 - env:
     TITLE: \${{ github.event.pull_request.title }}
-  run: echo "Title: $TITLE"`,
+  run: |
+    echo "Title: $TITLE"`,
   },
   {
     id: 'unpinned-actions',
     name: 'Unpinned third-party actions',
-    severity: 'Medium',
+    severity: 'Warning',
     blurb:
       'Une référence de tag ou de branche (@v4, @main) est mutable — le mainteneur de l’action, ou quiconque compromet son compte, peut la déplacer vers du nouveau code qui s’exécute alors dans votre pipeline avec votre jeton.',
-    badLabel: 'step',
+    badLabel: 'steps',
     bad: `# RISKY — mutable references can change under you
 - uses: some-org/deploy-action@v2
 - uses: another-org/setup@main`,
-    goodLabel: 'step',
+    goodLabel: 'steps',
     good: `# SAFE — pin to an immutable full commit SHA
 - uses: some-org/deploy-action@a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0  # v2.3.1
-- uses: another-org/setup@0f1e2d3c4b5a69788796a5b4c3d2e1f00112233  # main @ 2024-05`,
+- uses: another-org/setup@0f1e2d3c4b5a69788796a5b4c3d2e1f001122334  # main @ 2024-05`,
   },
   {
     id: 'broad-permissions',
     name: 'Over-broad GITHUB_TOKEN permissions',
-    severity: 'Medium',
+    severity: 'Warning',
     blurb:
       'permissions: write-all (ou un bloc permissions omis avec une valeur par défaut permissive) confie à chaque étape un jeton capable de pousser du code, de publier des paquets et de modifier des tickets — bien plus que ce dont la plupart des jobs ont besoin.',
     badLabel: '.github/workflows/ci.yml',
     bad: `# RISKY — every job gets a fully privileged token
+on: push
 permissions: write-all
 jobs:
   test:
@@ -163,6 +169,7 @@ jobs:
       - run: ./run-tests.sh`,
     goodLabel: '.github/workflows/ci.yml',
     good: `# SAFE — least privilege, scoped to what's needed
+on: push
 permissions:
   contents: read
 jobs:
@@ -211,7 +218,7 @@ const __lang = (Astro.currentLocale ?? 'en') as __Locale;
       <GhaValidatorPlayground />
       <ToolLede>
         Collez un workflow <span class="code-mono text-ink" translate="no">GitHub Actions</span> et obtenez
-        ses erreurs YAML ainsi que les mauvaises configurations de sécurité que les linters ordinaires ignorent — instantanément, dans votre
+        ses erreurs YAML, les clés et les noms incorrects, ainsi que les mauvaises configurations de sécurité courantes — instantanément, dans votre
         navigateur. Sans installation, sans inscription.
       </ToolLede>
     </div>
@@ -232,8 +239,9 @@ const __lang = (Astro.currentLocale ?? 'en') as __Locale;
         </div>
         <div class="space-y-4">
           <p class="body-md text-pretty text-body">
-            <span class="code-mono text-ink" translate="no">actionlint</span> maîtrise la syntaxe des workflows —
-            le typage des expressions, les dépendances entre jobs, et même shellcheck sur vos
+            <span class="code-mono text-ink" translate="no">actionlint</span> vérifie une plus grande partie de la syntaxe des workflows que
+            cet outil. Les deux examinent les noms de contextes, d’étapes et de variables de matrice dans les expressions ;
+            seul <span class="code-mono text-ink" translate="no">actionlint</span> vérifie aussi les types et les fonctions, et peut lancer shellcheck sur vos
             blocs <span class="code-mono text-ink" translate="no">run</span>. Continuez à l’utiliser. Mais un
             workflow peut être un YAML parfaitement valide et tout de même livrer vos secrets à un attaquant.
           </p>
@@ -259,9 +267,9 @@ const __lang = (Astro.currentLocale ?? 'en') as __Locale;
             >.
           </p>
           <p class="body-md text-pretty text-body">
-            Ce validateur vérifie les deux — le YAML <em>et</em> les mauvaises configurations de sécurité — afin que
-            vous puissiez valider un workflow GitHub Actions avant de le pousser, sans rien à installer et
-            sans rien envoyer.
+            Ce validateur vérifie le YAML, les clés et les noms qu’il contient <em>et</em> les mauvaises
+            configurations de sécurité courantes, afin que vous puissiez valider un workflow GitHub Actions avant de le
+            pousser, sans rien à installer et sans rien envoyer.
           </p>
           <p class="body-sm text-mute">
             Voir la liste complète dans <a class="link-inline" href="#checks">les contrôles de sécurité</a>, ou
@@ -303,8 +311,8 @@ const __lang = (Astro.currentLocale ?? 'en') as __Locale;
             <article class="card-soft p-6 sm:p-7">
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <h3 class="display-sm text-balance text-ink">{check.name}</h3>
-                <Badge variant={check.severity === 'High' ? 'high' : 'medium'}>
-                  Gravité {check.severity === 'High' ? 'élevée' : 'moyenne'}
+                <Badge variant={check.severity === 'Error' ? 'high' : 'medium'}>
+                  Gravité : {check.severity}
                 </Badge>
               </div>
               <p class="body-md mt-3 max-w-3xl text-pretty text-body">{check.blurb}</p>
@@ -330,7 +338,7 @@ const __lang = (Astro.currentLocale ?? 'en') as __Locale;
           href={ghDocsPermissions}
           target="_blank"
           rel="noopener noreferrer">référence des permissions</a
-        > de <span translate="no">GitHub</span>. La détection du pipe-vers-shell et des secrets-dans-pull-request fonctionne aussi dès aujourd’hui, et d’autres arrivent bientôt.
+        > de <span translate="no">GitHub</span>. La détection du pipe-vers-shell et des secrets-dans-pull-request fonctionne aussi dès aujourd’hui.
       </p>
     </div>
   </section>
@@ -343,11 +351,12 @@ const __lang = (Astro.currentLocale ?? 'en') as __Locale;
       <div class="card-soft max-w-3xl p-6">
         <p class="eyebrow">Analyse statique</p>
         <p class="body-md mt-3 text-pretty text-body">
-          Une note sur la portée : il s’agit d’un <strong class="font-medium text-ink">analyseur statique</strong> —
-          il lit votre workflow sans l’exécuter, il détecte donc les motifs de mauvaise configuration à fort signal
-          ci-dessus ainsi que les erreurs YAML, mais il n’exécute pas les jobs et ne résout pas le contenu en direct
-          des actions référencées. Considérez un résultat propre comme une forte confiance avant le push, et
-          associez-le tout de même à <span class="code-mono text-ink" translate="no">actionlint</span>,
+          Une note sur la portée : il s’agit d’un <strong class="font-medium text-ink">analyseur statique</strong> —
+          il lit votre workflow sans l’exécuter ; il recherche donc les motifs de mauvaise configuration ci-dessus, les
+          erreurs YAML ainsi que les clés et les noms incorrects, mais il n’exécute pas les jobs, ne vérifie pas la syntaxe
+          du shell et ne résout pas le contenu en direct des actions référencées. Un résultat propre signifie qu’il n’a trouvé
+          aucun de ces problèmes, et non que le workflow est sûr ou qu’il réussira. Continuez à l’associer
+          à <span class="code-mono text-ink" translate="no">actionlint</span>,
           aux protections de branche et à des valeurs par défaut de moindre privilège au niveau de l’organisation.
         </p>
       </div>

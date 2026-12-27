@@ -84,7 +84,10 @@ results container is *not* a live region).
 
 Tool and blog pages have hand-translated copies under
 `src/pages/{de,es,fr,pt-br}/`. They import the **same** playground component —
-playground UI strings stay English in every locale, deliberately.
+playground UI strings stay English in every locale, deliberately. One exception:
+the GitHub Actions validator's newer findings and its verdict follow the page's
+language. Their text lives in `src/lib/gha-validator/messages/`, one file per
+language, so a change there needs all five.
 
 **Any change to page copy (H1, lead, FAQ, JSON-LD) must ship to all five locales
 in the same commit**, translated in each file's existing register. A partial

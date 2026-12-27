@@ -11,11 +11,14 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { validate } from './engine';
+import { validate as validateWith } from './engine';
 import { examples } from './examples';
+import { en } from './messages/en';
 import type { Finding, ValidateResult } from './types';
 
 /* ── helpers ─────────────────────────────────────────────────────────────── */
+
+const validate = (text: string): ValidateResult => validateWith(text, en);
 
 const wf = (lines: string[]): string => lines.join('\n') + '\n';
 
@@ -1177,5 +1180,64 @@ describe('context availability', () => {
       ]),
     );
     expect(ids(r)).not.toContain('needs-ref-not-listed');
+  });
+});
+
+/* ────────────────────────────────────────────────────────────────────────── *
+ *  YAML aliases — ten levels of ten aliases reach ten thousand million values.
+ * ────────────────────────────────────────────────────────────────────────── */
+
+describe('a tree of YAML aliases', () => {
+  /** `x9` reaches `leaf` 10^10 times; the text is under 1 KB. */
+  const tree = (leaf: string, link = (name: string) => name): string[] => [
+    `x0: &x0 [${Array(10).fill(leaf).join(', ')}]`,
+    ...Array.from(
+      { length: 9 },
+      (_, i) => `x${i + 1}: &x${i + 1} [${Array(10).fill(link(`*x${i}`)).join(', ')}]`,
+    ),
+  ];
+  /** The keys x0 to x9 are unknown at the top level; nothing here is about them. */
+  const others = (r: ValidateResult): string[] =>
+    r.findings.filter((f) => f.id !== 'unknown-key').map((f) => f.id);
+  const timed = (text: string): ValidateResult => {
+    const started = performance.now();
+    const r = validate(text);
+    // A few milliseconds; it never came back when every alias was followed.
+    expect(performance.now() - started).toBeLessThan(5000);
+    return r;
+  };
+  const workflow = (leaf: string): string =>
+    wf([
+      'on: push',
+      ...tree(leaf),
+      'jobs:',
+      '  b: { permissions: {}, runs-on: ubuntu-latest, steps: [{ run: x }] }',
+      '  a:',
+      '    runs-on: ubuntu-latest',
+      '    env: *x9',
+      '    steps: [{ run: x }]',
+    ]);
+
+  it('in the env of a job is walked once', () => {
+    expect(others(timed(workflow('x')))).toEqual([]);
+  });
+
+  it('still gives the findings that read the text of the whole job', () => {
+    expect(others(timed(workflow("'${{ needs.z.outputs.v }}'")))).toEqual(['needs-ref-not-listed']);
+    expect(others(timed(workflow("'${{ github.token }}'")))).toEqual(['job-missing-permissions']);
+    expect(others(timed(workflow('{ secrets.GITHUB_TOKEN: 1 }')))).toEqual(['job-missing-permissions']);
+  });
+
+  it('of parallel: groups is walked once', () => {
+    const r = timed(
+      wf([
+        'on: push',
+        ...HEAD_READ,
+        ...tree('{ run: x }', (name) => `{ parallel: ${name} }`),
+        'jobs:',
+        '  a: { runs-on: ubuntu-latest, steps: *x9 }',
+      ]),
+    );
+    expect(others(r)).toEqual([]);
   });
 });

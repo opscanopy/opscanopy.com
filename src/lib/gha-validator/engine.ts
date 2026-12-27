@@ -20,6 +20,8 @@
  * │    • `curl … | bash` / `wget … | sh` — piping the network into a shell.    │
  * │    • secrets used in pull_request-triggered workflows (forks).             │
  * │                                                                            │
+ * │  Misspelled keys, runners, names and time zones are in name-checks.ts.     │
+ * │                                                                            │
  * │  It parses YAML for structure, then runs a RAW LINE SCAN to attach honest  │
  * │  line numbers to each finding (GitHub expressions and shell snippets are   │
  * │  easier to locate textually than via the parsed tree). It never throws:    │
@@ -28,6 +30,11 @@
  */
 
 import yaml from 'js-yaml';
+import { visitReferences } from './expressions';
+import { JOB_KEYS, STEP_KEYS, WORKFLOW_KEYS } from './github-names';
+import type { Messages } from './messages/en';
+import { meantKeys, runNameChecks } from './name-checks';
+import { trackPositions, type Positions } from './positions';
 import type { Finding, Severity, ValidateResult } from './types';
 
 /* ────────────────────────────────────────────────────────────────────────── *
@@ -63,8 +70,17 @@ interface JobEntry {
   raw: unknown;
   /** 1-based line of the `<job-id>:` key, when locatable. */
   line?: number;
-  /** 1-based line of each `- ` sequence item under this job's `steps:`. */
-  stepLines: number[];
+  /** Every step in document order, those inside `parallel:` groups included. */
+  steps: StepEntry[];
+}
+
+/** One step, or one step inside a `parallel:` group. */
+export interface StepEntry {
+  raw: unknown;
+  /** "3" for a normal step, "3.2" for the second step in the group that is step 3. */
+  label: string;
+  /** Line of the step's own dash; else the parent step's line, else the job's. */
+  line?: number;
 }
 
 interface Workflow {
@@ -199,7 +215,7 @@ function findStepLines(lines: string[], jobLine: number | undefined): number[] {
  * order from a moving cursor (falling back to a full scan below `jobs:`) so two
  * jobs never resolve to the same line.
  */
-function indexJobs(wf: Workflow, lines: string[]): JobEntry[] {
+function indexJobs(wf: Workflow, lines: string[], positions: Positions): JobEntry[] {
   if (!isRecord(wf.jobs)) return [];
   const jobsLine = findLine(lines, (l) => /^\s*jobs\s*:/.test(l)) ?? 1;
   let cursor = jobsLine + 1;
@@ -208,8 +224,47 @@ function indexJobs(wf: Workflow, lines: string[]): JobEntry[] {
     const test = (l: string) => new RegExp(`^\\s+${escapeRegExp(id)}\\s*:`).test(l);
     const line = findLine(lines, test, cursor) ?? findLine(lines, test, jobsLine + 1);
     if (line !== undefined) cursor = line + 1;
-    return { id, raw, line, stepLines: findStepLines(lines, line) };
+    const steps = isRecord(raw) && Array.isArray(raw.steps) ? raw.steps : [];
+    return { id, raw, line, steps: flattenSteps(steps, findStepLines(lines, line), line, positions) };
   });
+}
+
+/**
+ * List a job's steps with the steps inside `parallel:` after their group, so
+ * that every step check reaches both. A group counts as one step, which leaves
+ * the numbers and lines of normal steps as they are.
+ */
+function flattenSteps(
+  steps: unknown[],
+  stepLines: number[],
+  jobLine: number | undefined,
+  positions: Positions,
+): StepEntry[] {
+  const out: StepEntry[] = [];
+  // YAML aliases can put a list inside itself, or into a job many times over.
+  const walked = new Set<unknown>();
+
+  const walk = (
+    list: unknown[],
+    prefix: string,
+    lineOf: (i: number) => number | undefined,
+    parentLine?: number,
+  ): void => {
+    if (walked.has(list)) return;
+    walked.add(list);
+    list.forEach((raw, i) => {
+      const label = `${prefix}${i + 1}`;
+      const line = lineOf(i) ?? parentLine;
+      out.push({ raw, label, line });
+      if (isRecord(raw) && Array.isArray(raw.parallel)) {
+        const children = raw.parallel;
+        walk(children, `${label}.`, (n) => positions.itemLine(children, n), line);
+      }
+    });
+  };
+
+  walk(steps, '', (i) => stepLines[i], jobLine);
+  return out;
 }
 
 /* ────────────────────────────────────────────────────────────────────────── *
@@ -248,7 +303,7 @@ const PIPE_TO_SHELL_RE =
  * { ok:false, error }, an empty document returns a single structural error, and
  * any unexpected internal error is caught and surfaced as a generic error.
  */
-export function validate(yamlText: string): ValidateResult {
+export function validate(yamlText: string, messages: Messages): ValidateResult {
   const empty = { errors: 0, warnings: 0, infos: 0 };
 
   // 0. Defensive: the contract is `string`, but never throw even if a caller
@@ -274,8 +329,9 @@ export function validate(yamlText: string): ValidateResult {
 
   // 1. Parse YAML. Any failure is a line-referenced, fatal error.
   let doc: unknown;
+  const { listener, positions } = trackPositions();
   try {
-    doc = yaml.load(yamlText);
+    doc = yaml.load(yamlText, { listener });
   } catch (e) {
     return {
       ok: false,
@@ -299,21 +355,35 @@ export function validate(yamlText: string): ValidateResult {
   const findings: Finding[] = [];
   const add = (f: Finding) => findings.push(f);
 
-  try {
-    const wf = doc as Workflow;
-    // Resolve job/step source lines once and share them across both passes.
-    const jobs = indexJobs(wf, lines);
-    runStructuralChecks(wf, lines, jobs, add);
-    runSecurityChecks(wf, lines, jobs, add);
-  } catch (e) {
-    // The contract says never throw. If a heuristic trips on unexpected input,
-    // degrade gracefully to an info note rather than losing the whole run.
+  // The contract says never throw. If a heuristic trips on unexpected input,
+  // degrade gracefully to an info note rather than losing the whole run.
+  const incomplete = (e: unknown) => {
+    if (findings.some((f) => f.id === 'internal-analysis-incomplete')) return;
     add({
       id: 'internal-analysis-incomplete',
       severity: 'info',
       title: 'Some checks could not complete.',
       detail: `An internal check stopped early on this input (${String(e)}). Structural results above are still valid.`,
     });
+  };
+
+  let jobs: JobEntry[] = [];
+  try {
+    const wf = doc as Workflow;
+    // Resolve job/step source lines once and share them across all passes.
+    jobs = indexJobs(wf, lines, positions);
+    runStructuralChecks(wf, lines, jobs, positions, add);
+    runSecurityChecks(wf, lines, jobs, add);
+  } catch (e) {
+    incomplete(e);
+  }
+
+  // On its own, so that a fault in here cannot cost a structural or security
+  // finding. Added last: `finalize` keeps the order of the findings above.
+  try {
+    runNameChecks(doc, jobs, lines, positions, messages, add);
+  } catch (e) {
+    incomplete(e);
   }
 
   return finalize(findings);
@@ -342,6 +412,7 @@ const KNOWN_EVENTS = new Set<string>([
   'discussion_comment',
   'fork',
   'gollum',
+  'image_version',
   'issue_comment',
   'issues',
   'label',
@@ -372,13 +443,16 @@ function runStructuralChecks(
   wf: Workflow,
   lines: string[],
   jobs: JobEntry[],
+  positions: Positions,
   add: (f: Finding) => void,
 ): void {
   // A workflow MUST declare a trigger. js-yaml (YAML 1.2 core schema) keeps the
   // key `on` as the string `"on"`, so `wf.on` is the trigger value directly; an
   // empty `on:` parses to null, which we treat as a missing trigger.
   const hasOn = wf.on !== undefined && wf.on !== null;
-  if (!hasOn) {
+  // A misspelled key is one mistake: `unknown-key` reports it, not also "missing".
+  const meant = meantKeys(wf, WORKFLOW_KEYS);
+  if (!hasOn && !meant.has('on')) {
     add({
       id: 'missing-on',
       severity: 'error',
@@ -410,6 +484,7 @@ function runStructuralChecks(
 
   // A workflow MUST define jobs, and `jobs:` must be a mapping of job-id → job.
   if (wf.jobs === undefined || wf.jobs === null) {
+    if (meant.has('jobs')) return;
     add({
       id: 'missing-jobs',
       severity: 'error',
@@ -448,7 +523,7 @@ function runStructuralChecks(
   const jobIds = new Set(jobs.map((j) => j.id));
   const triggers = collectTriggers(wf.on);
   for (const job of jobs) {
-    checkJob(job, lines, jobIds, triggers, add);
+    checkJob(job, lines, jobIds, triggers, positions, add);
   }
   checkNeedsCycles(jobs, lines, jobIds, add);
 }
@@ -465,11 +540,30 @@ function checkStrategy(
   job: WorkflowJob,
   lines: string[],
   jobLine: number | undefined,
+  positions: Positions,
   add: (f: Finding) => void,
 ): void {
   const strategy = (job as { strategy?: unknown }).strategy;
   if (strategy === undefined || strategy === null) return;
   const strategyLine = findJobChildLine(lines, jobLine, 'strategy') ?? jobLine;
+
+  // A computed matrix is opaque to static analysis. Say so once, and suppress
+  // the undeclared-var check rather than emit a wall of false positives.
+  const addDynamic = (line: number | undefined) =>
+    add({
+      id: 'matrix-dynamic-unchecked',
+      severity: 'info',
+      title: `Job “${jobId}” builds its matrix at runtime.`,
+      detail:
+        'The matrix comes from an expression (typically `fromJSON` of a previous job’s output), so this validator cannot see which keys it will have and does not check `matrix.*` references in this job.',
+      line,
+      remediation:
+        'Nothing to fix — just be aware the matrix variables in this job are unchecked here.',
+    });
+  if (isExpression(strategy)) {
+    addDynamic(positions.keyLine(job, 'strategy') ?? strategyLine);
+    return;
+  }
 
   if (!isRecord(strategy)) {
     add({
@@ -485,7 +579,8 @@ function checkStrategy(
 
   // fail-fast / max-parallel types. YAML quotes make "yes" a STRING, which
   // GitHub type-errors on — and which reads as correct to a human skimming it.
-  if (strategy['fail-fast'] !== undefined && typeof strategy['fail-fast'] !== 'boolean') {
+  const failFast = strategy['fail-fast'];
+  if (failFast !== undefined && typeof failFast !== 'boolean' && !isExpression(failFast)) {
     add({
       id: 'strategy-fail-fast-type',
       severity: 'error',
@@ -499,6 +594,7 @@ function checkStrategy(
   const maxParallel = strategy['max-parallel'];
   if (
     maxParallel !== undefined &&
+    !isExpression(maxParallel) &&
     (typeof maxParallel !== 'number' || !Number.isInteger(maxParallel) || maxParallel < 1)
   ) {
     add({
@@ -515,19 +611,8 @@ function checkStrategy(
   if (matrix === undefined || matrix === null) return;
   const matrixLine = findJobChildLine(lines, strategyLine, 'matrix') ?? strategyLine;
 
-  // A computed matrix is opaque to static analysis. Say so once, and suppress
-  // the undeclared-var check rather than emit a wall of false positives.
   if (typeof matrix === 'string' && matrix.includes('${{')) {
-    add({
-      id: 'matrix-dynamic-unchecked',
-      severity: 'info',
-      title: `Job “${jobId}” builds its matrix at runtime.`,
-      detail:
-        'The matrix comes from an expression (typically `fromJSON` of a previous job’s output), so this validator cannot see which keys it will have and does not check `matrix.*` references in this job.',
-      line: matrixLine,
-      remediation:
-        'Nothing to fix — just be aware the matrix variables in this job are unchecked here.',
-    });
+    addDynamic(matrixLine);
     return;
   }
 
@@ -543,12 +628,19 @@ function checkStrategy(
     return;
   }
 
+  // `include:`, or one item of it, from an expression can add any name.
+  const { include } = matrix;
+  const dynamicInclude =
+    isExpression(include) || (Array.isArray(include) && include.some(isExpression));
+  if (dynamicInclude) addDynamic(positions.keyLine(matrix, 'include') ?? matrixLine);
+
   // include/exclude must be lists of maps. A bare map is the common slip and
-  // GitHub rejects it.
+  // GitHub rejects it. An expression in place of the list or of an item is fine.
   const declared = new Set<string>();
   for (const [key, value] of Object.entries(matrix)) {
     if (key === 'include' || key === 'exclude') {
-      if (!Array.isArray(value) || !value.every((v) => isRecord(v))) {
+      if (isExpression(value)) continue;
+      if (!Array.isArray(value) || !value.every((v) => isRecord(v) || isExpression(v))) {
         add({
           id: 'matrix-include-exclude-shape',
           severity: 'error',
@@ -561,14 +653,13 @@ function checkStrategy(
       }
       // include may introduce variables that appear nowhere else.
       if (key === 'include') {
-        for (const combo of value) {
-          for (const k of Object.keys(combo as Record<string, unknown>)) declared.add(k);
-        }
+        for (const k of value.filter(isRecord).flatMap(Object.keys)) declared.add(k);
       }
       continue;
     }
     declared.add(key);
   }
+  if (dynamicInclude) return;
 
   if (declared.size === 0) {
     add({
@@ -583,12 +674,16 @@ function checkStrategy(
   }
 
   // Every matrix.<name> the job mentions must be declared, or it expands to an
-  // empty string at runtime — the classic "why is my runs-on blank".
+  // empty string at runtime — the classic "why is my runs-on blank". Read from
+  // expressions only (`cat matrix.json` is none); GitHub ignores the case.
   const referenced = new Set<string>();
-  for (const m of JSON.stringify(job).matchAll(/matrix\.([A-Za-z_][A-Za-z0-9_-]*)/g)) {
-    referenced.add(m[1]);
-  }
-  const missing = [...referenced].filter((n) => !declared.has(n)).sort();
+  visitReferences({ job }, 'job', (refs) => {
+    for (const { root, prop } of refs) {
+      if (root.toLowerCase() === 'matrix' && prop !== undefined) referenced.add(prop);
+    }
+  });
+  const declaredLower = new Set([...declared].map((n) => n.toLowerCase()));
+  const missing = [...referenced].filter((n) => !declaredLower.has(n.toLowerCase())).sort();
   for (const name of missing) {
     add({
       id: 'matrix-var-undeclared',
@@ -600,6 +695,11 @@ function checkStrategy(
       remediation: `Declare \`${name}:\` under \`matrix:\` (or under an \`include:\` entry), or correct the reference. Declared here: ${[...declared].sort().join(', ')}.`,
     });
   }
+}
+
+/** The whole value is one GitHub expression. */
+function isExpression(v: unknown): boolean {
+  return typeof v === 'string' && /^\$\{\{[\s\S]*\}\}$/.test(v.trim());
 }
 
 /** A 40-char hex commit SHA is the only immutable ref GitHub accepts. */
@@ -624,9 +724,9 @@ function checkReusableJob(
   const uses = asString(job.uses).trim();
   const usesLine = findJobChildLine(lines, jobLine, 'uses') ?? jobLine;
 
-  // (1) Ref pinning. A local `./…` path is versioned with the calling repo, so
-  // there is no third-party ref to pin.
-  if (!uses.startsWith('./')) {
+  // (1) Ref pinning. A `./…` or `$/…` path is versioned with the calling repo,
+  // so there is no third-party ref to pin.
+  if (!uses.startsWith('./') && !uses.startsWith('$/')) {
     const at = uses.lastIndexOf('@');
     const ref = at === -1 ? '' : uses.slice(at + 1).trim();
     if (ref === '') {
@@ -803,9 +903,10 @@ function checkJob(
   lines: string[],
   jobIds: Set<string>,
   triggers: Set<string>,
+  positions: Positions,
   add: (f: Finding) => void,
 ): void {
-  const { id: jobId, raw: rawJob, line: jobLine, stepLines } = entry;
+  const { id: jobId, raw: rawJob, line: jobLine } = entry;
 
   if (!isRecord(rawJob)) {
     add({
@@ -820,11 +921,12 @@ function checkJob(
   }
 
   const job = rawJob as WorkflowJob;
+  const meant = meantKeys(rawJob, JOB_KEYS);
 
   // A job is valid if it either runs on a runner OR calls a reusable workflow.
   const hasRunsOn = job['runs-on'] !== undefined && job['runs-on'] !== null;
   const isReusable = typeof job.uses === 'string' && job.uses.trim() !== '';
-  if (!hasRunsOn && !isReusable) {
+  if (!hasRunsOn && !isReusable && !meant.has('runs-on') && !meant.has('uses')) {
     add({
       id: 'job-missing-runs-on',
       severity: 'error',
@@ -857,9 +959,11 @@ function checkJob(
   // needs.<job> silently expands to an empty string (actionlint flags it too).
   const listed = new Set(toStringList(job.needs).map((d) => d.toLowerCase()));
   const unlisted = new Set<string>();
-  for (const m of expressionText(job).matchAll(/(?<![\w.-])needs\.([A-Za-z_][\w-]*)/g)) {
-    if (!listed.has(m[1].toLowerCase())) unlisted.add(m[1]);
-  }
+  visitExpressionTexts(job, (text) => {
+    for (const m of text.matchAll(/(?<![\w.-])needs\.([A-Za-z_][\w-]*)/g)) {
+      if (!listed.has(m[1].toLowerCase())) unlisted.add(m[1]);
+    }
+  });
   for (const dep of unlisted) {
     add({
       id: 'needs-ref-not-listed',
@@ -877,7 +981,7 @@ function checkJob(
 
   // `strategy:` is legal on BOTH runner jobs and reusable-workflow calls, so it
   // is checked before the reusable branch returns.
-  checkStrategy(jobId, job, lines, jobLine, add);
+  checkStrategy(jobId, job, lines, jobLine, positions, add);
 
   // Reusable-workflow jobs have no steps, but they are NOT unvalidatable: the
   // ref still needs pinning and `secrets: inherit` under pull_request_target is
@@ -888,6 +992,7 @@ function checkJob(
   }
 
   if (job.steps === undefined || job.steps === null) {
+    if (meant.has('steps')) return;
     add({
       id: 'job-missing-steps',
       severity: 'warning',
@@ -911,16 +1016,13 @@ function checkJob(
     return;
   }
 
-  job.steps.forEach((rawStep, idx) => {
-    // Point each step's findings at THAT step's own line; fall back to the job
-    // header only when the raw source could not be indexed.
-    const stepLine = stepLines[idx] ?? jobLine;
-
+  // Each finding points at THAT step's own line (see StepEntry for the fallback).
+  entry.steps.forEach(({ raw: rawStep, label, line: stepLine }) => {
     if (!isRecord(rawStep)) {
       add({
         id: 'step-not-mapping',
         severity: 'error',
-        title: `Step ${idx + 1} in job “${jobId}” is not a mapping.`,
+        title: `Step ${label} in job “${jobId}” is not a mapping.`,
         detail: 'Each step must be an object containing either `uses:` or `run:`.',
         line: stepLine,
         remediation: 'Write each step as `- uses: …` or `- run: …`.',
@@ -928,17 +1030,17 @@ function checkJob(
       return;
     }
     const step = rawStep as WorkflowStep;
-    checkSecretsInIf(`Step ${idx + 1} in job “${jobId}”`, step.if, stepLine, add);
+    checkSecretsInIf(`Step ${label} in job “${jobId}”`, step.if, stepLine, add);
     const usesDeclared = Object.prototype.hasOwnProperty.call(step, 'uses');
     const hasUses = typeof step.uses === 'string' && step.uses.trim() !== '';
-    const hasRun = typeof step.run === 'string' && step.run.trim() !== '';
+    const hasRun = isCommand(step.run);
 
     if (hasUses && hasRun) {
       // GitHub rejects the workflow rather than guessing which one you meant.
       add({
         id: 'step-uses-and-run',
         severity: 'error',
-        title: `Step ${idx + 1} in job “${jobId}” declares both \`uses\` and \`run\`.`,
+        title: `Step ${label} in job “${jobId}” declares both \`uses\` and \`run\`.`,
         detail:
           'A step either invokes an action (`uses:`) or executes a shell command (`run:`) — never both. GitHub rejects a step that sets both keys.',
         line: stepLine,
@@ -949,18 +1051,18 @@ function checkJob(
       add({
         id: 'step-empty-uses',
         severity: 'error',
-        title: `Step ${idx + 1} in job “${jobId}” has an empty \`uses\`.`,
+        title: `Step ${label} in job “${jobId}” has an empty \`uses\`.`,
         detail:
           'The step declares `uses:` but gives no action reference, so there is nothing to run.',
         line: stepLine,
         remediation:
           'Give `uses:` an action reference (`owner/repo@<sha>`, `./local-action`, or `docker://image`), or delete the key.',
       });
-    } else if (!hasUses && !hasRun) {
+    } else if (!hasUses && !hasRun && !hasOtherAction(rawStep)) {
       add({
         id: 'step-missing-action',
         severity: 'error',
-        title: `Step ${idx + 1} in job “${jobId}” has neither \`uses\` nor \`run\`.`,
+        title: `Step ${label} in job “${jobId}” has neither \`uses\` nor \`run\`.`,
         detail: 'A step must either run a shell command (`run:`) or invoke an action (`uses:`).',
         line: stepLine,
         remediation: 'Add a `run:` command or a `uses:` action reference to the step.',
@@ -969,15 +1071,47 @@ function checkJob(
   });
 }
 
-/** The expression text a value hands to the evaluator: an `if:` is an
- *  expression whole, any other string only inside its `${{ }}` spans. */
-function expressionText(v: unknown, key = ''): string {
+/**
+ * Does `run:` hold a command? YAML reads an unquoted `true`, `false` or `42` as
+ * a yes/no value or a number, and GitHub runs it as text all the same.
+ */
+function isCommand(run: unknown): boolean {
+  if (typeof run === 'string') return run.trim() !== '';
+  return typeof run === 'boolean' || typeof run === 'number';
+}
+
+/**
+ * Does a step without `uses` and `run` still do something? The step forms
+ * `parallel`, `wait` and `cancel` need a value; `wait-all` works without one. A
+ * misspelled key (`rnu:`) counts too, because `unknown-key` reports it.
+ */
+function hasOtherAction(step: Record<string, unknown>): boolean {
+  if (Object.hasOwn(step, 'wait-all')) return true;
+  if (['parallel', 'wait', 'cancel'].some((k) => step[k] !== undefined && step[k] !== null)) return true;
+  const meant = meantKeys(step, STEP_KEYS);
+  return ['uses', 'run', 'parallel', 'wait', 'wait-all', 'cancel'].some((k) => meant.has(k));
+}
+
+/**
+ * Visit the expression text a value hands to the evaluator: an `if:` is an
+ * expression whole, any other string only inside its `${{ }}` spans. Each map
+ * and list is read once, however many YAML aliases lead to it. It counts as
+ * read when its end is reached, so a map inside itself still stops the checks
+ * with the note that they could not complete.
+ */
+function visitExpressionTexts(
+  v: unknown,
+  visit: (text: string) => void,
+  key = '',
+  read = new WeakSet<object>(),
+): void {
   if (typeof v === 'string') {
-    return key === 'if' ? v : [...v.matchAll(/\$\{\{([\s\S]*?)\}\}/g)].map((m) => m[1]).join('\n');
+    if (key === 'if') visit(v);
+    else for (const m of v.matchAll(/\$\{\{([\s\S]*?)\}\}/g)) visit(m[1]);
+  } else if (typeof v === 'object' && v !== null && !read.has(v)) {
+    for (const [k, x] of Object.entries(v)) visitExpressionTexts(x, visit, k, read);
+    read.add(v);
   }
-  if (Array.isArray(v)) return v.map((x) => expressionText(x)).join('\n');
-  if (isRecord(v)) return Object.entries(v).map(([k, x]) => expressionText(x, k)).join('\n');
-  return '';
 }
 
 /** `secrets` is not in the context-availability list for a job or step `if:`;
@@ -1027,7 +1161,7 @@ function runSecurityChecks(
   checkPwnRequest(usesPullRequestTarget, jobs, lines, add);
   checkScriptInjection(wf, lines, add);
   checkUnpinnedActions(jobs, lines, add);
-  checkPermissions(wf, lines, add);
+  checkPermissions(wf, jobs, lines, add);
   checkPipeToShell(lines, add);
   checkSecretsInPullRequest(usesPullRequest || usesPullRequestTarget, lines, add);
 }
@@ -1079,22 +1213,18 @@ function checkPwnRequest(
   let hasCheckout = false;
   let flagged = false;
 
-  for (const { raw, line: jobLine, stepLines } of jobs) {
-    if (!isRecord(raw)) continue;
-    const steps = (raw as WorkflowJob).steps;
-    if (!Array.isArray(steps)) continue;
-
-    steps.forEach((rawStep, idx) => {
-      if (!isRecord(rawStep)) return;
+  for (const { steps } of jobs) {
+    for (const { raw: rawStep, line } of steps) {
+      if (!isRecord(rawStep)) continue;
       const step = rawStep as WorkflowStep;
       // Only `actions/checkout` can place PR code on the runner's disk.
-      if (!/^actions\/checkout@/i.test(asString(step.uses).trim())) return;
+      if (!/^actions\/checkout@/i.test(asString(step.uses).trim())) continue;
       hasCheckout = true;
 
       // Inspect ONLY this step's own `with.ref`; the default (no `ref:`) checks
       // out the BASE repo under pull_request_target, which is the safe case.
       const ref = isRecord(step.with) ? asString(step.with.ref).trim() : '';
-      if (ref === '' || !isUntrustedCheckoutRef(ref)) return;
+      if (ref === '' || !isUntrustedCheckoutRef(ref)) continue;
 
       flagged = true;
       add({
@@ -1103,11 +1233,11 @@ function checkPwnRequest(
         title: 'pull_request_target checks out untrusted PR code.',
         detail:
           'This workflow triggers on `pull_request_target` (privileged token + secrets) and checks out the pull request head. Any fork contributor can run arbitrary code with your repository’s write token — the classic “pwn request” vulnerability.',
-        line: stepLines[idx] ?? jobLine,
+        line,
         remediation:
           'Do not check out PR head in `pull_request_target`. Use `pull_request` for untrusted code, or split into a privileged job (no checkout of PR code) and an unprivileged build job, and never expose secrets to checked-out PR code.',
       });
-    });
+    }
   }
 
   if (!flagged && hasCheckout) {
@@ -1206,11 +1336,8 @@ function checkUnpinnedActions(
     // A job-level `uses:` is a reusable-workflow call — checkReusableJob owns
     // its ref pinning, so reporting it here too would double up.
     if (asString(job.uses).trim() !== '') continue;
-    const steps = job.steps;
-    if (!Array.isArray(steps)) continue;
 
-    for (let si = 0; si < steps.length; si++) {
-      const step = steps[si];
+    for (const { raw: step, line: stepLine } of entry.steps) {
       if (!isRecord(step)) continue;
       const ref = asString((step as WorkflowStep).uses).trim();
       if (ref === '') continue;
@@ -1230,7 +1357,7 @@ function checkUnpinnedActions(
       // Anchor on this step's own indexed line, falling back to a scoped text
       // search and then the job header.
       const line =
-        entry.stepLines[si] ??
+        stepLine ??
         findLine(lines, (l) => l.includes(ref) && /uses\s*:/.test(l), entry.line) ??
         entry.line;
 
@@ -1261,6 +1388,7 @@ function checkUnpinnedActions(
  */
 function checkPermissions(
   wf: Workflow,
+  jobs: JobEntry[],
   lines: string[],
   add: (f: Finding) => void,
 ): void {
@@ -1346,16 +1474,16 @@ function checkPermissions(
   // every other job in the file. Name the jobs that are actually uncovered.
   const topDeclared = topPerms !== undefined && topPerms !== null;
   if (!topDeclared && isRecord(wf.jobs)) {
-    const entries = Object.entries(wf.jobs as Record<string, unknown>);
-    const someDeclare = entries.some(
-      ([, j]) => isRecord(j) && (j as WorkflowJob).permissions !== undefined,
+    const someDeclare = jobs.some(
+      ({ raw }) => isRecord(raw) && (raw as WorkflowJob).permissions !== undefined,
     );
     if (someDeclare) {
-      for (const [jobId, job] of entries) {
+      const without = new WeakSet<object>();
+      for (const { id: jobId, raw: job, steps } of jobs) {
         if (!isRecord(job) || (job as WorkflowJob).permissions !== undefined) continue;
         // Only nudge jobs that actually use the token — a pure-echo job
         // inherits a scope it never reads, and nagging about it is noise.
-        if (!usesToken(job)) continue;
+        if (!usesToken(job, steps, without)) continue;
         add({
           id: 'job-missing-permissions',
           severity: 'info',
@@ -1389,6 +1517,18 @@ const PERMISSION_SCOPES = [
   'security-events',
   'statuses',
 ] as const;
+
+/**
+ * Scopes GitHub added later (2026-12). Accepted, but neither counted as a write
+ * nor suggested: in the list above they would change the text of true findings.
+ */
+const NEWER_PERMISSION_SCOPES = [
+  'artifact-metadata',
+  'code-quality',
+  'copilot-requests',
+  'drives',
+  'vulnerability-alerts',
+];
 
 const PERMISSION_VALUES = new Set(['read', 'write', 'none']);
 
@@ -1432,7 +1572,8 @@ function checkPermissionsMap(
 
   let writeCount = 0;
   for (const [scope, value] of Object.entries(perms)) {
-    const known = (PERMISSION_SCOPES as readonly string[]).includes(scope);
+    const newer = NEWER_PERMISSION_SCOPES.includes(scope);
+    const known = newer || (PERMISSION_SCOPES as readonly string[]).includes(scope);
     if (!known) {
       const suggestion = nearestScope(scope);
       add({
@@ -1458,7 +1599,7 @@ function checkPermissionsMap(
       });
       continue;
     }
-    if (value.trim().toLowerCase() === 'write') writeCount += 1;
+    if (!newer && value.trim().toLowerCase() === 'write') writeCount += 1;
   }
 
   if (writeCount >= BROAD_WRITE_THRESHOLD) {
@@ -1475,16 +1616,23 @@ function checkPermissionsMap(
   }
 }
 
-/** Does this job plausibly use the GITHUB_TOKEN? Drives the coverage nudge. */
-function usesToken(job: unknown): boolean {
+/**
+ * Does this job plausibly use the GITHUB_TOKEN? Drives the coverage nudge.
+ * `without` remembers the maps and lists that do not name it, for all jobs.
+ */
+function usesToken(job: unknown, steps: StepEntry[], without: WeakSet<object>): boolean {
   if (!isRecord(job)) return false;
-  const steps = (job as WorkflowJob).steps;
-  if (Array.isArray(steps)) {
-    for (const step of steps) {
-      if (isRecord(step) && asString((step as WorkflowStep).uses).trim() !== '') return true;
-    }
+  for (const { raw: step } of steps) {
+    if (isRecord(step) && asString((step as WorkflowStep).uses).trim() !== '') return true;
   }
-  return /secrets\.GITHUB_TOKEN|github\.token/i.test(JSON.stringify(job));
+  const named = (v: unknown): boolean => {
+    if (typeof v === 'string') return /secrets\.GITHUB_TOKEN|github\.token/i.test(v);
+    if (typeof v !== 'object' || v === null || without.has(v)) return false;
+    if (Object.entries(v).some(([k, x]) => named(k) || named(x))) return true;
+    without.add(v);
+    return false;
+  };
+  return named(job);
 }
 
 /* (e) ─ `curl … | bash` / `wget … | sh` in run steps ─────────────────────────

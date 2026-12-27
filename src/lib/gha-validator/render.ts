@@ -11,6 +11,7 @@
  * build time. Everything here is pure: no `window`, no `document`, no clock.
  */
 import { escapeHtml } from '../escape-html';
+import type { Messages } from './messages/en';
 import type { Finding, Severity, ValidateResult } from './types';
 
 /* ---- Severity icons (explicit width/height; decorative) ------------------- */
@@ -36,12 +37,6 @@ export const LOADING_HTML =
   '<div class="gha-loading"><span class="gha-loading__dot"></span>' +
   '<span class="gha-loading__dot"></span><span class="gha-loading__dot"></span>' +
   '<span>Validating…</span></div>';
-
-export const SUCCESS_HTML =
-  '<div class="gha-success">' +
-  ICON_CHECK +
-  '<div><p class="gha-success__title">No issues found.</p>' +
-  '<p class="gha-success__sub">This workflow passed every YAML and security check.</p></div></div>';
 
 const SEV_ORDER: Severity[] = ['error', 'warning', 'info'];
 const SEV_LABEL: Record<Severity, string> = {
@@ -121,24 +116,65 @@ function countsOf(result: ValidateResult, findings: Finding[]): ValidateResult['
   );
 }
 
+/** What was checked and what was not, so that neither a clean result nor a
+ *  short list of findings promises more than the engine looked at. Styled by
+ *  components/gha-validator-verdict.css. */
+function scopeHtml(messages: Messages): string {
+  const row = (label: string, text: string): string =>
+    `<p class="gha-scope__row"><span class="gha-scope__label">${escapeHtml(label)}</span> ${escapeHtml(text)}</p>`;
+  return (
+    '<div class="gha-scope">' +
+    row(messages['verdict.checkedLabel'], messages['verdict.checked']) +
+    row(messages['verdict.notCheckedLabel'], messages['verdict.notChecked']) +
+    '</div>'
+  );
+}
+
+/** The checks that can report one mistake thousands of times in a hostile file.
+ *  Only these are limited: every other finding is always drawn. A new check
+ *  whose findings may be left out is added here and nowhere else. */
+const LIMITED_IDS = [
+  'unknown-key',
+  'runner-label-unknown',
+  'action-ref-missing',
+  'expression-context-unknown',
+  'context-property-unknown',
+  'step-ref-unknown',
+  'schedule-timezone-unknown',
+];
+/** How many of them are drawn, over all groups together. More would freeze the tab. */
+const MAX_LIMITED = 200;
+
 /**
  * The whole results panel for one `validate()` result: the parse-error banner,
  * the success frame, or the findings grouped error → warning → info (input
- * order preserved within a group).
+ * order preserved within a group). The last two carry the verdict's scope; a
+ * parse error does not (nothing was checked), nor does an analysis that
+ * stopped early (we cannot say what was). Findings over the limit are counted
+ * in the group headings and in one line after the last group.
  */
-export function resultsHtml(result: ValidateResult): string {
+export function resultsHtml(result: ValidateResult, messages: Messages): string {
   if (!result || result.ok === false || result.error) {
     return errorHtml(result?.error ?? 'Unknown error while validating the workflow.');
   }
   const findings = Array.isArray(result.findings) ? result.findings : [];
-  if (findings.length === 0) return SUCCESS_HTML;
+  if (findings.length === 0) {
+    return (
+      `<div class="gha-success gha-scope-clean">${ICON_CHECK}` +
+      `<div><p class="gha-success__title">${escapeHtml(messages['verdict.cleanTitle'])}</p>` +
+      `${scopeHtml(messages)}</div></div>`
+    );
+  }
 
   const buckets: Record<Severity, Finding[]> = { error: [], warning: [], info: [] };
   for (const f of findings) buckets[normSeverity(String(f.severity))].push(f);
 
-  return SEV_ORDER.filter((sev) => buckets[sev].length > 0)
+  let limited = 0;
+  const isDrawn = (f: Finding): boolean => !LIMITED_IDS.includes(f.id) || ++limited <= MAX_LIMITED;
+
+  const groups = SEV_ORDER.filter((sev) => buckets[sev].length > 0)
     .map((sev) => {
-      const rows = buckets[sev].map(findingHtml).join('');
+      const rows = buckets[sev].filter(isDrawn).map(findingHtml).join('');
       const count = buckets[sev].length;
       return (
         '<div class="gha-group">' +
@@ -148,6 +184,13 @@ export function resultsHtml(result: ValidateResult): string {
       );
     })
     .join('');
+  const hidden = limited - MAX_LIMITED;
+  const more =
+    hidden > 0
+      ? `<p class="gha-more">${escapeHtml(messages['list.more'].replace('{count}', String(hidden)))}</p>`
+      : '';
+  const incomplete = findings.some((f) => f.id === 'internal-analysis-incomplete');
+  return groups + more + (incomplete ? '' : scopeHtml(messages));
 }
 
 export type SummaryTone = 'error' | 'mute';
