@@ -277,7 +277,7 @@ describe('hostile text', () => {
     [
       'a step id',
       'step-ref-unknown',
-      job(`      - run: |\n          echo \${{ steps['${EVIL.replace("'", "''")}'].outputs.x }}\n`),
+      job(`      - run: |\n          echo \${{ steps['${EVIL.replaceAll("'", "''")}'].outputs.x }}\n`),
       EVIL,
     ],
   ];
