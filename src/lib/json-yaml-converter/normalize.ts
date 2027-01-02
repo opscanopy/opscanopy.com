@@ -180,13 +180,15 @@ export function walkDocument(
       ancestors.add(value);
       const names = Object.keys(value);
       const ordered = sortKeys ? [...names].sort() : names;
-      const out: Record<string, unknown> = {};
+      // Entries, not assignments: `out.__proto__ = x` would set the prototype of the
+      // copy and lose the key. Object.fromEntries makes it an ordinary key.
+      const entries: [string, unknown][] = [];
       for (const name of ordered) {
         keys += 1;
-        out[name] = visit(value[name], joinPath(path, name), depth + 1);
+        entries.push([name, visit(value[name], joinPath(path, name), depth + 1)]);
       }
       ancestors.delete(value);
-      return out;
+      return Object.fromEntries(entries);
     }
 
     // Anything else js-yaml could hand back that JSON has no form for

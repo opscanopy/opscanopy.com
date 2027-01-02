@@ -1271,3 +1271,29 @@ describe('DL1: COPY --from with a name that is no stage', () => {
     expect(df003('FROM alpine:3.20', 'COPY --from=nginx:1.27 /a /b', 'USER 1000')).toEqual([]);
   });
 });
+
+describe('apk options are read in linear time', () => {
+  // The old patterns read an option as "-" or "--" plus anything, so a word such
+  // as "--x" could be split in two ways, and a crafted line of about 170
+  // characters kept the tab busy for minutes.
+  it('a long run of option-like words does not slow the apk rules down', () => {
+    const line = 'RUN apk ' + '-! -'.repeat(28) + 'x';
+    const start = performance.now();
+    const r = lint('FROM alpine:3.20\n' + line + '\nUSER app\n');
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(r.ok).toBe(true);
+    expect(ids(r)).not.toContain('DF007');
+    expect(ids(r)).not.toContain('DF008');
+  });
+
+  it.each([
+    ['RUN apk --no-cache update', ['DF007']],
+    ['RUN apk -U --quiet update', ['DF007']],
+    ['RUN apk -q add curl', ['DF008']],
+    ['RUN apk --no-cache -q add curl', []],
+    ['RUN apk update && apk -q add --no-cache curl', []],
+  ])('%s', (line, expected) => {
+    const found = ids(lint('FROM alpine:3.20\n' + line + '\nUSER app\n'));
+    expect(found.filter((id) => id === 'DF007' || id === 'DF008')).toEqual(expected);
+  });
+});

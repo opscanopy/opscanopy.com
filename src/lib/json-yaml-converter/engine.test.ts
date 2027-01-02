@@ -900,3 +900,29 @@ describe('a single backslash in JSON text', () => {
     expect(said(j2y('{"p":"C:\\\\x", "q": nope}'))).toMatch(/^"nope" is not valid JSON/);
   });
 });
+
+describe('a key named __proto__ is kept', () => {
+  // Written with a plain assignment, this key set the prototype of the copy
+  // and vanished from the output without a word.
+  it('JSON to YAML', () => {
+    const r = j2y('{"a":1,"__proto__":{"b":2},"c":3}');
+    expect(r.ok).toBe(true);
+    expect(r.output).toBe('a: 1\n__proto__:\n  b: 2\nc: 3\n');
+  });
+
+  it('YAML to JSON', () => {
+    const r = y2j('a: 1\n__proto__:\n  b: 2\nc: 3\n');
+    expect(r.ok).toBe(true);
+    expect(r.output).toBe('{\n  "a": 1,\n  "__proto__": {\n    "b": 2\n  },\n  "c": 3\n}');
+  });
+
+  it('with sorted keys, and nested', () => {
+    const r = y2j('z:\n  __proto__: 1\n  a: 2\n', { sortKeys: true });
+    expect(r.output).toBe('{\n  "z": {\n    "__proto__": 1,\n    "a": 2\n  }\n}');
+  });
+
+  it('leaves every other object alone', () => {
+    j2y('{"__proto__":{"leaked":true}}');
+    expect(({} as Record<string, unknown>).leaked).toBeUndefined();
+  });
+});

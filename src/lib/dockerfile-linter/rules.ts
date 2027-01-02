@@ -422,8 +422,9 @@ const APT_INSTALL_RE = /\b(?:apt-get|apt)\s+(?:-[^\s]+\s+)*install\b/;
  */
 const APT_USES_INDEX_RE =
   /\b(?:apt-get|apt)\s+(?:-[^\s]+\s+)*(?:install|upgrade|dist-upgrade|full-upgrade)\b/;
-const APK_UPDATE_RE = /\bapk\s+(?:--?[^\s]+\s+)*update\b/;
-const APK_ADD_RE = /\bapk\s+(?:--?[^\s]+\s+)*add\b/;
+// One dash, then anything: "--x" is matched too, and each word can be read in one way only.
+const APK_UPDATE_RE = /\bapk\s+(?:-[^\s]+\s+)*update\b/;
+const APK_ADD_RE = /\bapk\s+(?:-[^\s]+\s+)*add\b/;
 const RPM_INSTALL_RE = /\b(dnf|yum|microdnf)\s+(?:-[^\s]+\s+)*(?:install|groupinstall)\b/;
 const RPM_CLEAN_RE = /\b(?:dnf|yum|microdnf)\s+clean\s+all\b/;
 
