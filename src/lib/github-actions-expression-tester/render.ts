@@ -56,9 +56,30 @@ export function evalErrorHtml(title: string, detail: string): string {
   );
 }
 
-/** The status-line text beside "Result": the bare truthiness word. */
-export function exprSummaryText(result: Pick<EvaluateResult, 'truthy'>): string {
-  return result.truthy ? 'true' : 'false';
+/** Shown for an `if:` that GitHub's parser does not accept. */
+export const REFUSED_TEXT =
+  'GitHub refuses this workflow. The condition is not a valid expression, so no job starts.';
+
+type Verdict = Pick<EvaluateResult, 'truthy' | 'stepRuns' | 'error'>;
+
+/** Does the step run? The condition must hold, and success() when GitHub adds it. */
+function runs(result: Verdict): boolean {
+  return result.truthy && result.stepRuns;
+}
+
+/** The status-line text beside "Result": the bare verdict word. */
+export function exprSummaryText(result: Verdict): string {
+  if (result.error) return 'error';
+  return runs(result) ? 'true' : 'false';
+}
+
+/** The card for a refused `if:`: what GitHub does, then where the fault is. */
+function refusedHtml(reason: string): string {
+  return (
+    '<div class="ga-error" role="alert"><span class="ga-verdict__badge is-error">ERROR</span>' +
+    `<div><p class="ga-warn__title">${escapeHtml(REFUSED_TEXT)}</p>` +
+    `<p class="ga-error__detail">${escapeHtml(reason)}</p></div></div>`
+  );
 }
 
 export interface ExprRenderOptions {
@@ -72,15 +93,23 @@ export interface ExprRenderOptions {
  * breakdown.
  */
 export function exprResultHtml(result: EvaluateResult, opts: ExprRenderOptions = {}): string {
-  const badge = `<span class="ga-verdict__badge ${result.truthy ? 'is-true' : 'is-false'}">${result.truthy ? 'TRUE' : 'FALSE'}</span>`;
-  const renderedTxt = result.value === null ? 'null (an empty string)' : result.rendered;
-  const verdict =
-    `<div class="ga-verdict">${badge}<div class="ga-verdict__text">An <code class="code-mono">if:</code> using this would ` +
-    `<strong>${result.truthy ? 'RUN' : 'SKIP'}</strong> the step. Returned value: ` +
-    `<span class="ga-rendered">${escapeHtml(renderedTxt)}</span>.</div></div>`;
   const ctxErr = opts.contextError
     ? warnHtml({ id: 'ctx', severity: 'info', message: `${opts.contextError} Using the default context.` })
     : '';
+  if (result.error) return refusedHtml(result.error) + ctxErr;
+
+  const run = runs(result);
+  const badge = `<span class="ga-verdict__badge ${run ? 'is-true' : 'is-false'}">${run ? 'TRUE' : 'FALSE'}</span>`;
+  const skippedByStatus =
+    result.truthy && !run
+      ? ' The condition itself is true, but an earlier step failed or the run was cancelled, and GitHub adds success() by itself.'
+      : '';
+  const hint = result.hint ? ` ${escapeHtml(result.hint)}` : '';
+  const renderedTxt = result.value === null ? 'null (an empty string)' : result.rendered;
+  const verdict =
+    `<div class="ga-verdict">${badge}<div class="ga-verdict__text">An <code class="code-mono">if:</code> using this would ` +
+    `<strong>${run ? 'RUN' : 'SKIP'}</strong> the step.${skippedByStatus} Returned value: ` +
+    `<span class="ga-rendered">${escapeHtml(renderedTxt)}</span>.${hint}</div></div>`;
   const warns = result.warnings.map(warnHtml).join('');
   const explanation = `<p class="ga-explanation">${escapeHtml(result.explanation)}</p>`;
   const breakdown = result.breakdown.length

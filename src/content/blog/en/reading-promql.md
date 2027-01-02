@@ -2,6 +2,7 @@
 title: "How to read a PromQL query"
 description: "A PromQL query reads inside out, not left to right. The four layers — selectors, ranges, functions and aggregations — so you can decode any expression fast."
 pubDate: 2026-06-08
+updatedDate: 2027-01-02
 tags: ["promql", "prometheus", "observability"]
 relatedTool:
   name: "PromQL Explainer"
@@ -112,8 +113,8 @@ In plain English: **the p99 request latency per route over the last 5 minutes.**
 ## A few traps worth knowing
 
 - **Aggregating before rate-ing.** `rate(sum(...))` is almost always a bug. Take the `rate` first, then `sum` — summing counters across resets gives nonsense. The correct shape is `sum(rate(...))`.
-- **Dropping `le`.** `histogram_quantile` needs the `le` label intact, so your `by (...)` clause must include it.
-- **Comparisons filter, they don’t just colour.** `rate(...)[5m]) > 0` doesn’t return booleans — it *drops* every series where the condition is false. That’s how you build alert expressions.
+- **Dropping `le`.** `histogram_quantile` over a classic histogram needs the `le` label intact, so your `by (...)` clause must include it. Native histograms have no `le` label ([Prometheus docs](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile)).
+- **Comparisons filter, they don’t just colour.** `rate(...[5m]) > 0` doesn’t return booleans (unless you write [`> bool 0`](https://prometheus.io/docs/prometheus/latest/querying/operators/#comparison-binary-operators)) — it *drops* every series where the condition is false. That’s how you build alert expressions.
 - **Instant vs range mismatch.** Passing an instant vector where a function wants a range vector (or vice versa) is the most common parse error. If a function complains, check your brackets.
 - **Debugging a query that never ran.** If every panel on a dashboard is empty and says `Datasource ${DS_PROMETHEUS} was not found`, the PromQL is not the problem: the dashboard JSON still holds an export placeholder where a datasource uid should be. [That error has its own walkthrough](/blog/grafana-datasource-was-not-found/).
 

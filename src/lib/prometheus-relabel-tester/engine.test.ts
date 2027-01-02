@@ -784,3 +784,78 @@ describe('applyRelabel — RE2-only syntax', () => {
     expect(res.error).toContain('(?!');
   });
 });
+
+/* Repairs of January 2027. Expected results: promtool 3.17.0. */
+
+describe('RL1: an unknown field is an error', () => {
+  it('RL1: source_label names the field and the nearest known one', () => {
+    const res = applyRelabel('- {source_label: [app], target_label: z}', 'app="x"');
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/^Rule 1: unknown field `source_label`/);
+    expect(res.error).toContain('Did you mean `source_labels`?');
+    expect(res.results).toBeUndefined();
+  });
+
+  it('RL1: a field that resembles nothing gets the list, and the rule number is right', () => {
+    const res = applyRelabel('- {action: labeldrop, regex: a}\n- {action: drop, if: x}', 'app="x"');
+    expect(res.error).toMatch(/^Rule 2: unknown field `if`/);
+    expect(res.error).toContain('source_labels, separator, target_label, regex, modulus, replacement, action');
+  });
+
+  it('RL1: field names are case-sensitive, as in Prometheus', () => {
+    expect(applyRelabel('- {Action: drop}', 'app="x"').error).toMatch(/unknown field `Action`/);
+  });
+
+  it('RL1: every known field is accepted', () => {
+    const res = applyRelabel(
+      '- {source_labels: [app], separator: ";", target_label: z, regex: (.*), modulus: 2, replacement: $1, action: hashmod}',
+      'app="x"',
+    );
+    expect(res.ok).toBe(true);
+  });
+});
+
+describe('RL2: \\A, \\z and \\Q…\\E are RE2, not JavaScript', () => {
+  const keep = (regex: string, app: string) => {
+    const res = applyRelabel(`- {source_labels: [app], regex: '${regex}', action: keep}`, `app="${app}"`);
+    expect(res.ok, res.error).toBe(true);
+    return !res.results![0].dropped;
+  };
+
+  it.each([
+    ['\\Aapi\\z', 'api', true],
+    ['\\Aapi\\z', 'xapiz', false],
+    ['\\Aapi\\z', 'Aapiz', false],
+    ['\\Qa.b\\E', 'a.b', true],
+    ['\\Qa.b\\E', 'axb', false],
+    ['\\Qa.b', 'a.b', true],
+    ['\\Qa+\\E+', 'a++', true],
+    ['x\\Q(1)[2]{3}|4\\E', 'x(1)[2]{3}|4', true],
+    ['\\Q(a+)+\\E', '(a+)+', true],
+    ['(?i)\\AAPI\\z', 'api', true],
+    ['\\Aa|b\\z', 'b', true],
+    ['[Qz]+', 'Qz', true],
+  ])('RL2: %s against %s', (regex, app, kept) => {
+    expect(keep(regex, app)).toBe(kept);
+  });
+
+  it('RL2: quoted text is not read as a lookahead or a backreference', () => {
+    expect(keep('\\Q(?=x)\\E', '(?=x)')).toBe(true);
+  });
+
+  it.each(['[', '[[:', '\\Qa', '\\Qa\\E', '[a]'])('RL2: %s two thousand times is answered at once', (piece) => {
+    const t0 = Date.now();
+    applyRelabel(`- {source_labels: [app], regex: '${piece.repeat(2000)}', action: keep}`, 'app="x"');
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
+
+  it('RL2: a dangerous repeat behind \\A is still refused, quickly', () => {
+    const t0 = Date.now();
+    const res = applyRelabel(
+      `- {source_labels: [app], regex: '\\A(a+)+\\z', action: keep}`,
+      `app="${'a'.repeat(40)}b"`,
+    );
+    expect(res.ok).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(500);
+  });
+});

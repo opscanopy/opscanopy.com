@@ -12,6 +12,9 @@ export const de: Messages = {
   'runner.title': 'Der Job „{job}“ verlangt den Runner „{label}“. Das sieht nach einem Tippfehler für „{near}“ aus.',
   'runner.detail': 'GitHub hat keinen gehosteten Runner mit diesem Namen. Wenn Sie keinen selbst gehosteten oder benutzerdefinierten Runner haben, der genau so heißt, bleibt der Job in der Warteschlange und startet nie.',
   'runner.fix': 'Schreiben Sie `{near}`. Wenn der Name in Ihrer Datei zu Ihrem eigenen Runner gehört, ignorieren Sie diese Warnung.',
+  'runnerEnd.title': 'Der Job „{job}“ verwendet den Runner „{label}“. GitHub nennt dafür {date} als Enddatum.',
+  'runnerEnd.detail': 'Ab diesem Tag startet GitHub keinen Job mit diesem Runner-Namen mehr, und schon vorher können geplante Testabschaltungen Jobs fehlschlagen lassen. Ein selbst gehosteter Runner mit demselben Namen funktioniert weiter.',
+  'runnerEnd.fix': 'Verwenden Sie `{next}` und führen Sie den Workflow einmal aus, um zu sehen, ob er noch erfolgreich ist. Ankündigung von GitHub: {page}',
   'actionRef.title': 'Schritt {step} im Job „{job}“ verwendet „{action}“ ohne Version.',
   'actionRef.detail': 'Eine Action aus einem anderen Repository braucht eine Version nach dem @-Zeichen. Ohne sie lehnt GitHub die Workflow-Datei ab und führt nichts daraus aus.',
   'actionRef.fix': 'Schreiben Sie `{action}@<full-commit-SHA>`. Ein Versions-Tag funktioniert auch, aber der Eigentümer kann ihn auf anderen Code verschieben.',
@@ -40,7 +43,7 @@ export const de: Messages = {
   'list.more': 'Weitere Befunde, die nicht angezeigt werden: {count}',
   'verdict.cleanTitle': 'Keine Probleme gefunden.',
   'verdict.checkedLabel': 'Geprüft:',
-  'verdict.checked': 'YAML-Syntax; Trigger-Namen; Schlüssel von Workflow, Jobs und Schritten; falsch geschriebene Namen von GitHub-Runnern in runs-on; fehlende Versionen von Actions; Namen von Kontexten, Schritten und Matrix-Variablen in Ausdrücken; Zeitzonen von Zeitplänen; häufige Sicherheitsfehler.',
+  'verdict.checked': 'YAML-Syntax; Trigger-Namen; Schlüssel von Workflow, Jobs und Schritten; falsch geschriebene oder abgekündigte Namen von GitHub-Runnern in runs-on; fehlende Versionen von Actions; Namen von Kontexten, Schritten und Matrix-Variablen in Ausdrücken; Zeitzonen von Zeitplänen; häufige Sicherheitsfehler.',
   'verdict.notCheckedLabel': 'Nicht geprüft:',
   'verdict.notChecked': 'Shell-Code in run-Schritten; die Eingaben von Actions; die Syntax von Ausdrücken und die Namen von Funktionen; ob ein Schlüssel oder Kontext an seiner Stelle erlaubt ist; Schritt-IDs in wait und cancel; YAML-Merge-Keys (<<); ob Actions, Secrets und Variablen existieren; ob der Workflow bei der Ausführung erfolgreich ist.',
 };

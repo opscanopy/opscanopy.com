@@ -105,6 +105,7 @@ export const SCHEDULING_LOGS_FIXTURES: ToolFixture[] = [
     slug: 'cron-expression-tester',
     family: 'textarea',
     hashKey: '#cron=',
+    writesAddress: true,
     seededResultString: 'Every 5 minutes.',
     invalidInput: '61 * * * *',
     calmErrorString: 'Value out of range in the minute field: allowed 0–59.',
@@ -154,6 +155,7 @@ export const SCHEDULING_LOGS_FIXTURES: ToolFixture[] = [
     slug: 'cron-to-systemd',
     family: 'cm',
     hashKey: null,
+    writesAddress: false,
     seededResultString: 'Command parsed from the cron line and placed in ExecStart.',
     invalidInput: '@nope',
     calmErrorString:
@@ -234,6 +236,7 @@ export const SCHEDULING_LOGS_FIXTURES: ToolFixture[] = [
     slug: 'regex-log-tester',
     family: 'textarea',
     hashKey: '#s=',
+    writesAddress: false,
     seededResultString: '198.51.100.22',
     invalidInput: '(a+)+',
     calmErrorString:
@@ -285,6 +288,7 @@ export const SCHEDULING_LOGS_FIXTURES: ToolFixture[] = [
     slug: 'kubernetes-resource-calculator',
     family: 'textarea',
     hashKey: '#s=',
+    writesAddress: true,
     seededResultString: '768Mi (0.75Gi, 805306368 bytes)',
     invalidInput: 'banana',
     calmErrorString: 'cpuRequest "banana" is not a valid CPU quantity.',

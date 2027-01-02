@@ -12,7 +12,7 @@
  * ToolCrossLinks' brand-recall hint button, so mouse-only users have a way
  * in besides the keyboard shortcut.
  */
-import { useTranslations } from '../i18n/utils';
+import { localizeKey, useTranslations } from '../i18n/utils';
 import { DEFAULT_LOCALE, type Locale } from '../i18n/config';
 
 const lang: Locale = (Astro.currentLocale as Locale) ?? DEFAULT_LOCALE;
@@ -53,8 +53,15 @@ const t = useTranslations(lang);
       />
       <kbd class="cmdk-kbd">Esc</kbd>
     </div>
-    <div id="cmdk-results" class="cmdk-results" role="listbox" aria-label={t('palette.searchLabel')}></div>
     <p id="cmdk-empty" class="cmdk-empty" hidden>{t('palette.empty')}</p>
+    <div
+      id="cmdk-results"
+      class="cmdk-results"
+      role="listbox"
+      aria-label={t('palette.searchLabel')}
+      data-site-path={localizeKey('/search', lang)}
+      data-site-label={t('search.wholeSite')}
+    ></div>
     <div class="cmdk-footer">
       <span class="cmdk-footer-hint"><kbd class="cmdk-kbd">&uarr;</kbd><kbd class="cmdk-kbd">&darr;</kbd> {t('palette.hintNav')}</span>
       <span class="cmdk-footer-hint"><kbd class="cmdk-kbd">&crarr;</kbd> {t('palette.hintSelect')}</span>
@@ -161,7 +168,7 @@ const t = useTranslations(lang);
     padding: 6px;
   }
   .cmdk-empty {
-    padding: 28px 16px;
+    padding: 24px 16px 10px;
     text-align: center;
     font-size: 14px;
     color: var(--color-mute);
@@ -174,6 +181,21 @@ const t = useTranslations(lang);
     padding: 8px 10px;
     border-radius: var(--radius-sm);
     text-decoration: none;
+  }
+  /* "Search the whole site for …": set off from the tools above it by a rule. */
+  :global(.cmdk-item + .cmdk-item--site) {
+    position: relative;
+    margin-top: 13px;
+  }
+  :global(.cmdk-item + .cmdk-item--site::before) {
+    content: '';
+    position: absolute;
+    inset: -7px 0 auto;
+    height: 1px;
+    background: var(--color-hairline);
+  }
+  :global(.cmdk-item--site .cmdk-item-name) {
+    overflow-wrap: anywhere;
   }
   :global(.cmdk-item.is-active) {
     background: var(--color-canvas-soft-2, var(--color-hairline));
@@ -219,6 +241,7 @@ const t = useTranslations(lang);
 
 <script>
   import type { PaletteItem, PaletteMatch } from '../lib/palette/match';
+  import { siteSearchHref, siteSearchLabel } from '../lib/palette/site-search';
 
   const KNOWN_LOCALES = ['en', 'es', 'de', 'fr', 'pt-br'];
 
@@ -239,7 +262,8 @@ const t = useTranslations(lang);
   let locale = 'en';
 
   let activeIndex = -1;
-  let currentIds: string[] = [];
+  /** Lines in the list: the tools, plus the site search when something is typed. */
+  let optionCount = 0;
 
   /** Header search hint: show ⌘ instead of Ctrl on Apple platforms. */
   function syncKbdModifier(): void {
@@ -312,41 +336,50 @@ const t = useTranslations(lang);
     return loading;
   }
 
-  function renderEmpty(): void {
-    if (resultsEl) resultsEl.innerHTML = '';
-    if (emptyEl) emptyEl.hidden = false;
-    currentIds = [];
-    activeIndex = -1;
+  /** The last line: the same words in the search of the whole site. Built as a
+   *  node, so the typed text is only ever text. */
+  function appendSiteSearch(query: string): void {
+    if (!resultsEl) return;
+    const a = document.createElement('a');
+    a.href = siteSearchHref(resultsEl.dataset.sitePath ?? '/search/', query);
+    a.id = `cmdk-opt-${optionCount}`;
+    a.className = 'cmdk-item cmdk-item--site';
+    a.setAttribute('role', 'option');
+    a.dataset.idx = String(optionCount);
+    const name = document.createElement('span');
+    name.className = 'cmdk-item-name';
+    name.textContent = siteSearchLabel(resultsEl.dataset.siteLabel ?? '', query);
+    a.append(name);
+    resultsEl.append(a);
+    optionCount++;
   }
 
   function renderResults(query: string): void {
     if (!matchPaletteFn || !localizeKeyFn || !resultsEl) return;
     const matches = matchPaletteFn(paletteItems, query, boost).slice(0, 8);
-    if (matches.length === 0) {
-      renderEmpty();
-      return;
-    }
-    if (emptyEl) emptyEl.hidden = true;
-    currentIds = matches.map((m) => m.id);
-    activeIndex = 0;
+    if (emptyEl) emptyEl.hidden = matches.length > 0;
+    optionCount = matches.length;
     resultsEl.innerHTML = matches
       .map((m, i) => {
         const meta = toolMeta.get(m.id);
         if (!meta) return '';
         const href = localizeKeyFn!(`/${m.id}`, locale);
         return (
-          `<a href="${href}" id="cmdk-opt-${i}" role="option" aria-selected="${i === 0}" class="cmdk-item${i === 0 ? ' is-active' : ''}" data-idx="${i}">` +
+          `<a href="${href}" id="cmdk-opt-${i}" role="option" class="cmdk-item" data-idx="${i}">` +
           `<span class="cmdk-item-name">${escapeHtmlLite(meta.name)}</span>` +
           `<span class="cmdk-item-tagline">${escapeHtmlLite(meta.tagline)}</span>` +
           `</a>`
         );
       })
       .join('');
+    if (query.trim()) appendSiteSearch(query);
+    // The first line is the one Enter opens: mark it, and name it to screen readers.
+    setActive(0);
   }
 
   function setActive(idx: number): void {
-    if (!resultsEl || currentIds.length === 0) return;
-    const clamped = ((idx % currentIds.length) + currentIds.length) % currentIds.length;
+    if (!resultsEl || optionCount === 0) return;
+    const clamped = ((idx % optionCount) + optionCount) % optionCount;
     activeIndex = clamped;
     resultsEl.querySelectorAll<HTMLElement>('.cmdk-item').forEach((elm) => {
       const isActive = elm.dataset.idx === String(clamped);
@@ -428,7 +461,7 @@ const t = useTranslations(lang);
         setActive(activeIndex - 1);
         return;
       }
-      if (e.key === 'Enter' && document.activeElement === input && currentIds.length > 0) {
+      if (e.key === 'Enter' && document.activeElement === input && optionCount > 0) {
         e.preventDefault();
         resultsEl?.querySelector<HTMLAnchorElement>(`[data-idx="${activeIndex}"]`)?.click();
         return;

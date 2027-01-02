@@ -88,6 +88,9 @@ function computeBounds(cidrStr: string): Bounds | { error: string } {
   if (!calcResult.valid || !calcResult.normalized) {
     return { error: calcResult.error ?? ERR_BAD };
   }
+  if (calcResult.maskOnly) {
+    return { error: `${calcResult.normalized} is a netmask without an address. Type an address in front of it, like 10.0.0.0${calcResult.title}.` };
+  }
   const cidr = parseCidr(calcResult.normalized);
   if (!cidr) return { error: ERR_BAD };
 

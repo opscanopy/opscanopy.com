@@ -253,54 +253,98 @@ export function addrCount(c: Cidr): bigint {
   return 1n << BigInt(BITS[c.version] - c.prefix);
 }
 
-/** Classify an IPv4 address into a human label (private, loopback, etc.). */
-export function classifyIPv4(v: bigint): string {
-  const o1 = Number((v >> 24n) & 0xffn);
-  const o2 = Number((v >> 16n) & 0xffn);
-  if (o1 === 0) return 'This network (0.0.0.0/8)';
-  if (o1 === 10) return 'Private (RFC 1918)';
-  if (o1 === 172 && o2 >= 16 && o2 <= 31) return 'Private (RFC 1918)';
-  if (o1 === 192 && o2 === 168) return 'Private (RFC 1918)';
-  if (o1 === 100 && o2 >= 64 && o2 <= 127) return 'Carrier-grade NAT (RFC 6598)';
-  if (o1 === 127) return 'Loopback (127.0.0.0/8)';
-  if (o1 === 169 && o2 === 254) return 'Link-local / APIPA (169.254.0.0/16)';
+/**
+ * Special-purpose ranges and their labels, from the IANA registries
+ * (iana-ipv4-special-registry, iana-ipv6-special-registry). The first match
+ * wins, so a range inside another one stands above it.
+ */
+type AddressBlock = readonly [cidr: string, label: string];
+
+const V4_BLOCKS: readonly AddressBlock[] = [
+  ['0.0.0.0/8', 'This network (0.0.0.0/8)'],
+  ['10.0.0.0/8', 'Private (RFC 1918)'],
+  ['172.16.0.0/12', 'Private (RFC 1918)'],
+  ['192.168.0.0/16', 'Private (RFC 1918)'],
+  ['100.64.0.0/10', 'Carrier-grade NAT (RFC 6598)'],
+  ['127.0.0.0/8', 'Loopback (127.0.0.0/8)'],
+  ['169.254.0.0/16', 'Link-local / APIPA (169.254.0.0/16)'],
+  ['192.0.0.0/24', 'IETF protocol assignments (192.0.0.0/24, RFC 6890)'],
   // RFC 5737 documentation nets. Reporting these as "public" is exactly
   // backwards: their whole purpose is that they are NOT routable.
-  if (o1 === 192 && o2 === 0 && Number((v >> 8n) & 0xffn) === 2)
-    return 'Documentation — TEST-NET-1 (192.0.2.0/24, RFC 5737)';
-  if (o1 === 198 && o2 === 51 && Number((v >> 8n) & 0xffn) === 100)
-    return 'Documentation — TEST-NET-2 (198.51.100.0/24, RFC 5737)';
-  if (o1 === 203 && o2 === 0 && Number((v >> 8n) & 0xffn) === 113)
-    return 'Documentation — TEST-NET-3 (203.0.113.0/24, RFC 5737)';
-  if (o1 === 198 && (o2 === 18 || o2 === 19)) return 'Benchmarking (198.18.0.0/15, RFC 2544)';
-  if (o1 === 192 && o2 === 88 && Number((v >> 8n) & 0xffn) === 99)
-    return 'Deprecated 6to4 relay anycast (192.88.99.0/24, RFC 7526)';
-  if (o1 >= 224 && o1 <= 239) return 'Multicast (224.0.0.0/4)';
+  ['192.0.2.0/24', 'Documentation — TEST-NET-1 (192.0.2.0/24, RFC 5737)'],
+  ['198.51.100.0/24', 'Documentation — TEST-NET-2 (198.51.100.0/24, RFC 5737)'],
+  ['203.0.113.0/24', 'Documentation — TEST-NET-3 (203.0.113.0/24, RFC 5737)'],
+  ['198.18.0.0/15', 'Benchmarking (198.18.0.0/15, RFC 2544)'],
+  ['192.88.99.0/24', 'Deprecated 6to4 relay anycast (192.88.99.0/24, RFC 7526)'],
+  ['224.0.0.0/4', 'Multicast (224.0.0.0/4)'],
   // Must precede the 240/4 bucket, which would otherwise swallow it.
-  if (v === 0xffffffffn) return 'Limited broadcast (255.255.255.255)';
-  if (o1 >= 240) return 'Reserved (240.0.0.0/4)';
-  return 'Public / global unicast';
+  ['255.255.255.255/32', 'Limited broadcast (255.255.255.255)'],
+  ['240.0.0.0/4', 'Reserved (240.0.0.0/4)'],
+];
+
+const V6_BLOCKS: readonly AddressBlock[] = [
+  ['::/128', 'Unspecified (::)'],
+  ['::1/128', 'Loopback (::1)'],
+  ['ff00::/8', 'Multicast (ff00::/8)'],
+  ['fe80::/10', 'Link-local (fe80::/10)'],
+  ['fc00::/7', 'Unique local — ULA (fc00::/7)'],
+  ['2001:db8::/32', 'Documentation (2001:db8::/32)'],
+  ['3fff::/20', 'Documentation (3fff::/20, RFC 9637)'],
+  ['::ffff:0:0/96', 'IPv4-mapped (::ffff:0:0/96)'],
+  ['64:ff9b::/96', 'NAT64 well-known prefix (64:ff9b::/96, RFC 6052)'],
+  ['64:ff9b:1::/48', 'Local-use IPv4/IPv6 translation (64:ff9b:1::/48, RFC 8215)'],
+  ['100::/64', 'Discard-only (100::/64, RFC 6666)'],
+  // These two sit inside 2000::/3, so they must precede the global-unicast row.
+  ['2001::/32', 'Teredo (2001::/32, RFC 4380)'],
+  ['2002::/16', '6to4 (2002::/16, RFC 3056)'],
+  ['2000::/3', 'Global unicast (2000::/3)'],
+];
+
+interface LabelledRange {
+  first: bigint;
+  last: bigint;
+  label: string;
 }
 
-/** Classify an IPv6 address into a human label. */
-export function classifyIPv6(v: bigint): string {
-  if (v === 0n) return 'Unspecified (::)';
-  if (v === 1n) return 'Loopback (::1)';
-  if ((v >> 120n) === 0xffn) return 'Multicast (ff00::/8)';
-  if ((v >> 118n) === 0x3fan) return 'Link-local (fe80::/10)';
-  if ((v >> 121n) === 0x7en) return 'Unique local — ULA (fc00::/7)';
-  if ((v >> 96n) === 0x20010db8n) return 'Documentation (2001:db8::/32)';
-  if ((v >> 32n) === 0xffffn) return 'IPv4-mapped (::ffff:0:0/96)';
-  if ((v >> 96n) === 0x64ff9bn) return 'NAT64 well-known prefix (64:ff9b::/96, RFC 6052)';
-  // 2002::/16 sits inside 2000::/3, so this must precede the global-unicast test.
-  if ((v >> 112n) === 0x2002n) return '6to4 (2002::/16, RFC 3056)';
-  if ((v >> 125n) === 0x1n) return 'Global unicast (2000::/3)';
-  return 'Reserved / special-purpose';
-}
+const toRanges = (blocks: readonly AddressBlock[]): LabelledRange[] =>
+  blocks.map(([cidr, label]) => {
+    const c = parseCidr(cidr)!;
+    return { first: networkAddr(c), last: lastAddr(c), label };
+  });
 
-/** Classify any address. */
+const RANGES: Record<IpVersion, LabelledRange[]> = { 4: toRanges(V4_BLOCKS), 6: toRanges(V6_BLOCKS) };
+const OTHER: Record<IpVersion, string> = { 4: 'Public / global unicast', 6: 'Reserved / special-purpose' };
+
+/** Shown for a block that holds addresses of more than one type. */
+export const MIXED_ADDRESS_TYPES = 'Mixed: more than one address type';
+
+/** Classify any address into a human label (private, loopback, etc.). */
 export function classify(version: IpVersion, v: bigint): string {
-  return version === 4 ? classifyIPv4(v) : classifyIPv6(v);
+  return RANGES[version].find((r) => v >= r.first && v <= r.last)?.label ?? OTHER[version];
+}
+
+/** Classify an IPv4 address. */
+export function classifyIPv4(v: bigint): string {
+  return classify(4, v);
+}
+
+/** Classify an IPv6 address. */
+export function classifyIPv6(v: bigint): string {
+  return classify(6, v);
+}
+
+/**
+ * Classify a whole block: the label of the narrowest range that holds all of
+ * it, `MIXED_ADDRESS_TYPES` when a special-purpose range covers only a part.
+ * Host bits are ignored, so `192.168.1.77/24` is its network.
+ */
+export function classifyCidr(c: Cidr): string {
+  const first = networkAddr(c);
+  const last = lastAddr(c);
+  const ranges = RANGES[c.version];
+  const around = ranges.find((r) => first >= r.first && last <= r.last);
+  if (around) return around.label;
+  return ranges.some((r) => r.first <= last && r.last >= first) ? MIXED_ADDRESS_TYPES : OTHER[c.version];
 }
 
 /**

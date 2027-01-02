@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { verifyClaims, compareOutputs } from './verify';
+import type { Base64Mode } from './types';
 
 describe('base64 verifyClaims()', () => {
   describe('base input', () => {
@@ -92,5 +94,27 @@ describe('compareOutputs() — diagnosis of near-miss claims', () => {
     const r = compareOutputs('aGVsbG9X', 'aGVsbG8=');
     expect(r.verdict).toBe('mismatch');
     expect(r.note).toMatch(/character \d+/i);
+  });
+});
+
+/* The cases V1 to V9 of docs/plans/growth-2027-01/spec-containers-names.md, section 2.8. */
+describe('the panel "Verify an AI\'s answer"', () => {
+  it.each<[string, string, Base64Mode, boolean, string, string, string, string | undefined]>([
+    ['V1 Encode, right', 'hello world', 'encode', false, 'aGVsbG8gd29ybGQ=', 'aGVsbG8gd29ybGQ=', 'match', undefined],
+    ['V2 Encode, wrong', 'hello world', 'encode', false, 'aGVsbG8gd29ybGQ', 'aGVsbG8gd29ybGQ=', 'mismatch', 'Same characters, different padding ("=") — the underlying bytes match.'],
+    ['V3 Decode, right', 'aGVsbG8gd29ybGQ=', 'decode', false, 'hello world', 'hello world', 'match', undefined],
+    ['V4 Decode, wrong', 'aGVsbG8gd29ybGQ=', 'decode', false, 'hello w0rld', 'hello world', 'mismatch', 'First difference at character 8.'],
+    ['V5 URL-safe, Encode, right', '>>>>??', 'encode', true, 'Pj4-Pj8_', 'Pj4-Pj8_', 'match', undefined],
+    ['V6 URL-safe, Encode, wrong', '>>>>??', 'encode', true, 'Pj4+Pj8/', 'Pj4-Pj8_', 'mismatch', 'Right bytes, wrong alphabet — standard vs URL-safe characters (+/ vs -_) differ.'],
+    ['V7 URL-safe, Decode, right', 'SGVsbG8sIPCfjI4', 'decode', true, 'Hello, 🌎', 'Hello, 🌎', 'match', undefined],
+  ])('%s', (_, input, mode, urlSafe, output, actual, verdict, note) => {
+    const [c] = verifyClaims(input, mode, urlSafe, { output }).checks;
+    expect([c.actual, c.verdict, c.note]).toEqual([actual, verdict, note]);
+  });
+  it('reads the mode from the button that is pressed, and stays silent for a Secret', () => {
+    const panel = readFileSync(new URL('../../components/Base64VerifyPanel.astro', import.meta.url), 'utf8');
+    expect(panel).not.toContain('is-active');
+    expect(panel).toContain(`[aria-pressed="true"]`);
+    expect(panel).toContain('Not available for a whole Secret.');
   });
 });

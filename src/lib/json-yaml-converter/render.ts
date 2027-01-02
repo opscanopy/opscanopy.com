@@ -201,7 +201,7 @@ export function errorHtml(
     `<div class="jy-error"${isAlert ? ' role="alert"' : ''}>` +
     ALERT_SVG +
     `<div><p class="jy-error__title">Could not read this ${escapeHtml(source)}</p>` +
-    `<p id="jy-error-detail" class="jy-error__detail">${escapeHtml(message)}</p></div></div>` +
+    `<p id="jy-error-detail" class="jy-error__detail">${escapeHtml(message).replace(/\n/g, '<br>')}</p></div></div>` +
     (extra.length > 0 ? diagnosticsBlockHtml(extra, payloads) : '');
   return { html, payloads };
 }

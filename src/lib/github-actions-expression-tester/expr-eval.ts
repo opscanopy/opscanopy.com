@@ -34,6 +34,11 @@ const KNOWN_CONTEXTS = new Set([
   'secrets',
 ]);
 
+/** Is `name` (any case) one of GitHub's contexts? */
+export function isKnownContext(name: string): boolean {
+  return KNOWN_CONTEXTS.has(name.toLowerCase());
+}
+
 export interface EvalOutput {
   value: GhaValue;
   warnings: ExprWarning[];
@@ -105,7 +110,7 @@ function evalNode(node: Expr, ctx: EvalContext, f: FnContext): GhaValue {
 
 function resolveContext(name: string, ctx: EvalContext, f: FnContext): GhaValue {
   const lower = name.toLowerCase();
-  if (!KNOWN_CONTEXTS.has(lower)) {
+  if (!isKnownContext(name)) {
     f.warn({
       id: 'unknown-context',
       severity: 'info',
@@ -142,6 +147,10 @@ function applyFilter(obj: GhaValue): GhaValue {
 
 /* ── explanation ─────────────────────────────────────────────────────────── */
 
+/** The end of the explanation of a true condition (engine.ts replaces it when
+ *  GitHub's own success() skips the step). */
+export const WOULD_RUN = 'an if: using it would RUN the step.';
+
 function describeResult(ast: Expr, value: GhaValue): string {
   const isTruthy = truthy(value);
   let lead = 'This expression ';
@@ -171,7 +180,7 @@ function describeResult(ast: Expr, value: GhaValue): string {
   }
   return `${lead}evaluates to ${describeValue(value)}, which is ${
     isTruthy ? 'truthy' : 'falsy'
-  } — an if: using it would ${isTruthy ? 'RUN' : 'SKIP'} the step.`;
+  } — ${isTruthy ? WOULD_RUN : 'an if: using it would SKIP the step.'}`;
 }
 
 function describeValue(v: GhaValue): string {
@@ -296,6 +305,8 @@ function functionMeaning(name: string): string {
       return 'toJSON(value) — pretty JSON of the value';
     case 'fromjson':
       return 'fromJSON(string) — parses JSON into an object/array/value';
+    case 'case':
+      return 'case(predicate, value, …, default) — the value of the first predicate that is true';
     case 'hashfiles':
       return 'hashFiles(…) — not available client-side (placeholder)';
     case 'success':

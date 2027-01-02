@@ -20,13 +20,16 @@
  * exactly what CLAUDE.md's contract prescribes ("a one-line role=status summary
  * is the sole live region, plus an sr-only copy-status span"). So this asserts
  * the shape the contract actually defines: exactly one VISIBLE summary
- * `role="status"` and exactly one sr-only `role="status"`. A third would fail.
+ * `role="status"` and exactly one sr-only `role="status"` for copying. The
+ * snapshot bar has one line of its own since 2027-01 (`[data-snapshot-status]`,
+ * "Snapshot saved."). A fourth would fail.
  */
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import {
   SEL,
   focusIsInCodeMirror,
+  focusedEditorIndex,
   inputOf,
   openTool,
   resultsOf,
@@ -37,7 +40,7 @@ const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 
 test.describe('J5 keyboard + a11y', () => {
   for (const fixture of TOOL_FIXTURES) {
-    test(`${fixture.slug}: live regions are exactly the contract's two`, async ({ page }) => {
+    test(`${fixture.slug}: live regions are exactly the contract's three`, async ({ page }) => {
       await openTool(page, fixture);
 
       const results = resultsOf(page, fixture);
@@ -49,6 +52,7 @@ test.describe('J5 keyboard + a11y', () => {
 
       await expect(page.locator(SEL.summaryStatus)).toHaveCount(1);
       await expect(page.locator(SEL.copyStatus)).toHaveCount(1);
+      await expect(page.locator(SEL.snapshotStatus)).toHaveCount(1);
     });
 
     test(`${fixture.slug}: axe finds no violations in #playground`, async ({ page }) => {
@@ -120,19 +124,32 @@ test.describe('J5 keyboard + a11y', () => {
 
         const input = inputOf(page, fixture);
         await input.click();
-        expect(await focusIsInCodeMirror(page), 'clicking the editor should focus it').toBe(true);
+        let editor = await focusedEditorIndex(page);
+        expect(editor, 'clicking the editor should focus it').toBeGreaterThanOrEqual(0);
 
         // Inside CM, Tab indents (indentWithTab) instead of moving focus — Escape
-        // is the documented escape hatch.
-        await page.keyboard.press('Escape');
-        expect(
-          await focusIsInCodeMirror(page),
-          'Escape must blur the editor so Tab can leave it',
-        ).toBe(false);
+        // is the documented escape hatch, and Tab then moves the focus onward.
+        // Where a second editor comes next (jq: program, then JSON input), Tab
+        // may land there, but only further down the page, and that editor must
+        // let go in the same way. So every round ends outside or one editor on.
+        while (editor >= 0) {
+          await page.keyboard.press('Escape');
+          expect(
+            await focusIsInCodeMirror(page),
+            'Escape must blur the editor so Tab can leave it',
+          ).toBe(false);
 
-        // And Tab now moves focus onward, to something outside the editor.
-        await page.keyboard.press('Tab');
-        expect(await focusIsInCodeMirror(page)).toBe(false);
+          await page.keyboard.press('Tab');
+          const next = await focusedEditorIndex(page);
+          if (next >= 0) {
+            expect(next, 'Tab must leave the editor for something after it').toBeGreaterThan(editor);
+          }
+          editor = next;
+        }
+        expect(
+          await page.evaluate(() => document.activeElement !== document.body),
+          'Tab must put the focus on a control after the editors',
+        ).toBe(true);
       });
     }
   }

@@ -100,7 +100,7 @@ describe('label-matcher regexes are anchored (Loki compiles ^(?:re)$)', () => {
   - name: bug1
     rules:
       - record: nonweb:count5m
-        expr: sum(count_over_time({app!~"web"}[5m]))
+        expr: sum(count_over_time({app=~".+", app!~"web"}[5m]))
 `;
     const test = `tests:
   - interval: 1m
@@ -126,7 +126,7 @@ describe('label-matcher regexes are anchored (Loki compiles ^(?:re)$)', () => {
   - name: bug1
     rules:
       - record: nonweb:count5m
-        expr: sum(count_over_time({app!~"web"}[5m]))
+        expr: sum(count_over_time({app=~".+", app!~"web"}[5m]))
 `;
     const test = `tests:
   - interval: 1m
@@ -748,5 +748,186 @@ describe('error handling', () => {
     const res = run(rules, test);
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/Unsafe regular expression/i);
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════════════════ *
+ *  Repairs of January 2027. Expected results: promtool 3.17.0 and Loki 3.7.11.
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/** One stream `{app: api}` with the line `error one` at 1m, evaluated at 5m. */
+function apiTest(expAlerts: string): string {
+  return `tests:
+  - interval: 1m
+    input_streams:
+      - stream:
+          app: api
+        logs:
+          - "1m error one"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: A
+        exp_alerts: ${expAlerts}
+`;
+}
+
+/** A rules file with one or more rules, each `{ expr, labels, annotations, for }`. */
+function rulesFile(...rules: Record<string, unknown>[]): string {
+  return JSON.stringify({ groups: [{ name: 'g', rules: rules.map((r) => ({ alert: 'A', ...r })) }] });
+}
+
+describe('LK1: every rule with the tested name is evaluated', () => {
+  const warning = { expr: 'count_over_time({app="api"}[5m]) > 0', labels: { severity: 'warning' } };
+  const critical = { expr: 'count_over_time({app="api"}[5m]) > 100', labels: { severity: 'critical' } };
+
+  it('LK1: a firing warning is not hidden by a quiet critical rule of the same name', () => {
+    const r = only(run(rulesFile(warning, critical), apiTest('[]')));
+    expect(r.status).toBe('fail');
+    expect(r.message).toBe('Expected no alert to fire, but 1 did.');
+    expect(r.diff?.actual).toEqual([{ app: 'api', severity: 'warning' }]);
+  });
+
+  it('LK1: the order of the two rules does not matter', () => {
+    const r = only(run(rulesFile(critical, warning), apiTest('[]')));
+    expect(r.status).toBe('fail');
+  });
+
+  it('LK1: the alerts of both rules are joined, each with its own annotations', () => {
+    const r = only(
+      run(
+        rulesFile(
+          { ...warning, annotations: { s: 'warn {{ $value }}' } },
+          { ...critical, expr: 'rate({app="api"}[5m]) > 0', annotations: { s: 'crit' } },
+        ),
+        apiTest(
+          '[{exp_labels: {app: api, severity: critical}, exp_annotations: {s: crit}}, {exp_labels: {app: api, severity: warning}, exp_annotations: {s: warn 1}}]',
+        ),
+      ),
+    );
+    expect(r.status, r.message).toBe('pass');
+  });
+});
+
+describe('LK2: a selector that Loki refuses is an error', () => {
+  const withSelector = (sel: string) =>
+    run(rulesFile({ expr: `sum(count_over_time(${sel}[5m])) > 0` }), apiTest('[{exp_labels: {}}]'));
+
+  it.each(['{}', '{app!="x"}', '{app=~".*"}', '{app=""}', '{app!="x", app=~".*"}', '{app!~"web"}', '{app!~"web", x!="y"}'])(
+    'LK2: %s needs a matcher that cannot be empty',
+    (sel) => {
+      const res = withSelector(sel);
+      expect(res.ok).toBe(false);
+      expect(res.error).toMatch(/Loki needs at least one matcher that cannot be empty/);
+      expect(res.error).toContain(sel);
+      expect(res.results).toEqual([]);
+    },
+  );
+
+  it.each(['{app="api"}', '{app=~".+"}', '{app!=""}', '{app!~""}', '{app="api", x!="y"}'])(
+    'LK2: %s is still evaluated',
+    (sel) => {
+      expect(only(withSelector(sel)).status).toBe('pass');
+    },
+  );
+});
+
+describe('LK3: rule labels are templates, as annotations are', () => {
+  const expr = 'count_over_time({app="api"}[5m]) > 0';
+
+  it('LK3: {{ $labels.app }} in a rule label is filled in', () => {
+    const r = only(
+      run(
+        rulesFile({ expr, labels: { svc: '{{ $labels.app }}' } }),
+        apiTest('[{exp_labels: {app: api, svc: api}}]'),
+      ),
+    );
+    expect(r.status, r.message).toBe('pass');
+  });
+
+  it('LK3: {{ $value }} works, and a label that comes out empty is removed', () => {
+    const r = only(
+      run(
+        rulesFile({ expr, labels: { n: 'v{{ $value }}', gone: '{{ $labels.nope }}' } }),
+        apiTest('[{exp_labels: {app: api, n: v1}}]'),
+      ),
+    );
+    expect(r.status, r.message).toBe('pass');
+  });
+
+  it('LK3: a label written as a number does not break the run', () => {
+    const r = only(
+      run(rulesFile({ expr, labels: { tier: 1 } }), apiTest('[{exp_labels: {app: api, tier: 1}}]')),
+    );
+    expect(r.status, r.message).toBe('pass');
+  });
+});
+
+/* ────────────────────────────────────────────────────────────────────────── *
+ *  Compared with promtool 3.17.0, docs/qa/growth-2027-01/build-rohan.md,
+ *  "After the checks".
+ * ────────────────────────────────────────────────────────────────────────── */
+
+describe('a template that is not known is named, never passed', () => {
+  const fires = 'count_over_time({app="api"}[5m]) > 0';
+  const silent = 'count_over_time({app="api"}[5m]) > 100';
+  const q = (s: string) => JSON.stringify(s);
+
+  it.each([
+    ['{{ $labels.app | toUpper }}', '{{ $labels.app | toUpper }}'],
+    ['{{ printf "%.0f" $value }}', '{{ printf "%.0f" $value }}'],
+    ['{{ $value | humanize }}', '{{ $value | humanize }}'],
+    ['{{ $externalLabels.cluster }}', '{{ $externalLabels.cluster }}'],
+    ['{{ $labels }}', '{{ $labels }}'],
+    ['{{ $labels.a-b }}', '{{ $labels.a-b }}'],
+    ['{{/* note */}}a', '{{/* note */}}'],
+    ['{{ if gt $value 2.0 }}high{{ end }}', '{{ if gt $value 2.0 }}'],
+    ['{{ $labels.app }}-{{ "}" }}', '{{ "}" }}'],
+    ['x {{ $labels.app', '{{ $labels.app'],
+    ['{{{ $value }}', '{{{ $value }}'],
+  ])('label %j', (template, named) => {
+    for (const [expr, expected] of [
+      [fires, '[{exp_labels: {app: api}}]'],
+      [fires, `[{exp_labels: {app: api, v: ${q(template)}}}]`],
+      [silent, '[]'],
+    ]) {
+      const r = runTests(rulesFile({ expr, labels: { v: template } }), apiTest(expected));
+      expect(r.ok, expected).toBe(false);
+      expect(r.results).toEqual([]);
+      expect(r.error).toBe(
+        `Rule "A": the label “v” holds the template ${named}, which this preview cannot fill in. ` +
+          'It knows only {{ $value }} and {{ $labels.name }}.',
+      );
+    }
+  });
+
+  it('an annotation the test compares', () => {
+    const rules = rulesFile({ expr: fires, annotations: { s: 'n={{ $value | humanize }}' } });
+    const r = runTests(rules, apiTest('[{exp_labels: {app: api}, exp_annotations: {s: "n="}}]'));
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('the annotation “s” holds the template {{ $value | humanize }}');
+    // One that the test does not name is not judged, as before.
+    expect(only(run(rules, apiTest('[{exp_labels: {app: api}}]'))).status).toBe('pass');
+  });
+
+  it.each([
+    ['{{$value}}', '1'],
+    ['n={{ .Value }}!', 'n=1!'],
+    ['{{.Labels.app}}-{{ $labels.nope }}x', 'api-x'],
+    ['{x} }}', '{x} }}'],
+  ])('what it knows still works: %s', (template, value) => {
+    const r = only(
+      run(rulesFile({ expr: fires, labels: { v: template } }), apiTest(`[{exp_labels: {app: api, v: ${q(value)}}}]`)),
+    );
+    expect(r.status, r.message).toBe('pass');
+  });
+
+  it('a small $value is written as Go writes it', () => {
+    const r = only(
+      run(
+        rulesFile({ expr: 'rate({app="api"}[100000s]) > 0', labels: { v: '{{ $value }}' } }),
+        apiTest('[{exp_labels: {app: api, v: "1e-05"}}]'),
+      ),
+    );
+    expect(r.status, r.message).toBe('pass');
   });
 });

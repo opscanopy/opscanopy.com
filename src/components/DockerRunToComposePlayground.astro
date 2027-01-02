@@ -20,6 +20,10 @@
  *     composeToRun(yaml: string) => { ok, command?, warnings, error? }
  *   ../lib/docker-run-to-compose/examples →
  *     examples: Array<{ id; label; run; compose }>
+ *
+ * The address bar is read once, at boot (`#s=`), and never written: a link
+ * exists only as the payload of "Copy link", and `#drc-share-note` says beside
+ * that button which value it will contain (../lib/docker-run-to-compose/link-note).
  */
 // Build-time import of the same `examples` the client script loads lazily.
 // Used to server-render the example chips (ExampleChips), so the static HTML
@@ -125,12 +129,14 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       </EditorPane>
       <RunHint variant="cm" class="mt-2" />
       <SnapshotBar prefix="drc" />
+      <p id="drc-no-save" class="caption mt-2 text-mute" hidden>Text with a secret is not saved.</p>
     </div>
 
     {/* ── Result: the converted output + migration notes ───────────────── */}
     <ResultPanel slug="docker-run-to-compose" prefix="drc" summary={seedStatus} summaryClass="whitespace-nowrap" split>
       <Fragment slot="actions">
         <CopyButton kind="link" id="drc-share" />
+        <span id="drc-share-note" class="drc-share-note" hidden></span>
         <CopyButton kind="all" id="drc-copy" label="Copy output" />
         <CopyButton kind="value" id="drc-md" label="Copy as Markdown" icon="markdown" />
       </Fragment>
@@ -157,6 +163,15 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
   .drc-tap {
     touch-action: manipulation;
+  }
+
+  /* Beside "Copy link", on the slab: which value the link will contain. */
+  .drc-share-note {
+    min-width: 0;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--color-inverse-accent);
+    overflow-wrap: anywhere;
   }
 
   /* Mode toggle — segmented control on a soft track. */
@@ -384,7 +399,8 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
   import { buildMarkdownBlock } from '../lib/share-md';
   import { wireCopyButtons } from '../lib/playground-kit/copy';
   import { syncChipsByIndex, CHIP_SELECTOR } from '../lib/playground-kit/chips';
-  import { getRestoredLastInput, recordToolLastInput, wireSnapshotUI } from '../lib/tool-state/wire';
+  import { createHashState } from '../lib/hash-state';
+  import { getRestoredLastInput, wireSnapshotUI } from '../lib/tool-state/wire';
   // The HTML builders are shared with the frontmatter's build-time seed —
   // one implementation, so the no-JS markup and the live markup never drift.
   import {
@@ -394,6 +410,8 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     errorHtml,
     EMPTY_HTML,
   } from '../lib/docker-run-to-compose/render';
+  import { linkNote } from '../lib/docker-run-to-compose/link-note';
+  import { remember } from '../lib/docker-run-to-compose/remember';
 
   /* ---- Types mirrored from the engine contract (structural, not imported). -- */
   type RunResult = { ok: boolean; yaml?: string; warnings?: string[]; error?: string };
@@ -509,6 +527,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     const runBtn = el<HTMLButtonElement>(root, '#drc-run');
     const copyBtn = el<HTMLButtonElement>(root, '#drc-copy');
     const shareBtn = el<HTMLButtonElement>(root, '#drc-share');
+    const shareNote = el<HTMLElement>(root, '#drc-share-note');
     const mdBtn = el<HTMLButtonElement>(root, '#drc-md');
     const copyStatus = el<HTMLElement>(root, '#drc-copy-status');
     const outputBox = el<HTMLElement>(root, '#drc-output');
@@ -519,11 +538,12 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     const snapSaveBtn = el<HTMLButtonElement>(root, '#drc-snap-save');
     const snapSelect = el<HTMLSelectElement>(root, '#drc-snap-select');
     const snapDeleteBtn = el<HTMLButtonElement>(root, '#drc-snap-delete');
+    const noSave = el<HTMLElement>(root, '#drc-no-save');
 
     if (
-      !editorHost || !chipsWrap || !runBtn || !copyBtn || !shareBtn || !mdBtn || !copyStatus ||
+      !editorHost || !chipsWrap || !runBtn || !copyBtn || !shareBtn || !shareNote || !mdBtn || !copyStatus ||
       !outputBox || !warningsBox || !summaryEl || !modeRunBtn || !modeComposeBtn ||
-      !snapSaveBtn || !snapSelect || !snapDeleteBtn
+      !snapSaveBtn || !snapSelect || !snapDeleteBtn || !noSave
     ) {
       return;
     }
@@ -638,8 +658,8 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     const seedExample = examples[0] ?? { id: 'example', label: 'Example', run: '', compose: '' };
 
     // Seed content: prefer a shared `#s=` URL, else a restored last input,
-    // else the first example. No seed path writes the hash or records the
-    // input — only user-initiated evaluations do.
+    // else the first example. No seed path records the input — only
+    // user-initiated evaluations do.
     let seedText = seedExample.run;
     let fromShare = false;
     try {
@@ -730,12 +750,25 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       setPaneLabel(editorHost!, isRun ? 'docker run' : 'docker-compose.yml');
     }
 
+    /** Opened from a link and then changed: the address no longer fits the text. */
+    function dropOldLink(): void {
+      if (location.hash.startsWith('#s=')) createHashState('s').write(null);
+    }
+
+    /** Text with a secret cannot be saved as a snapshot (the same check as the note beside "Copy link"). */
+    function syncNoSave(): void {
+      const secret = linkNote(view.state.doc.toString()) !== '';
+      snapSaveBtn!.disabled = secret;
+      noSave!.hidden = !secret;
+    }
+
     function setMode(next: Mode, focus = false): void {
       if (mode === next) {
         if (focus) (next === 'run' ? modeRunBtn! : modeComposeBtn!).focus();
         return;
       }
       mode = next;
+      dropOldLink();
       applyModeChrome();
       if (focus) (next === 'run' ? modeRunBtn! : modeComposeBtn!).focus();
       seedFromExample();
@@ -781,8 +814,19 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
     // Copy actions — hidden until there's a valid, non-empty result; cleared
     // on every empty/error path.
+    /** Offer `link` under "Copy link", with the note on what it contains; '' hides both. */
+    function setShare(link: string, note: string): void {
+      shareBtn!.hidden = link === '';
+      shareBtn!.dataset.copy = link;
+      shareNote!.textContent = note;
+      shareNote!.hidden = note === '';
+      if (note) shareBtn!.setAttribute('aria-describedby', 'drc-share-note');
+      else shareBtn!.removeAttribute('aria-describedby');
+    }
+
     function hideActions(): void {
-      for (const btn of [shareBtn!, mdBtn!, copyBtn!]) {
+      setShare('', '');
+      for (const btn of [mdBtn!, copyBtn!]) {
         btn.hidden = true;
         btn.dataset.copy = '';
       }
@@ -790,19 +834,11 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
     /** Populate the copy payloads from the just-produced result. */
     function showActions(input: string, directionLabel: string): void {
-      let shareUrl = window.location.href;
       try {
-        const hash = engine.encodeState(mode, input);
-        if (typeof hash === 'string') {
-          const frag = hash.startsWith('#') ? hash : `#${hash}`;
-          const base = window.location.href.split('#')[0];
-          shareUrl = `${base}${frag}`;
-        }
+        setShare(window.location.href.split('#')[0] + engine.encodeState(mode, input), linkNote(input));
       } catch {
-        /* fall back to the current URL */
+        setShare('', '');
       }
-      shareBtn!.hidden = false;
-      shareBtn!.dataset.copy = shareUrl;
 
       copyBtn!.hidden = false;
       copyBtn!.dataset.copy = lastOutput;
@@ -815,31 +851,8 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       ]);
     }
 
-    /** Write the current state into the `#s=` hash without a history entry. */
-    function writeShareHash(): void {
-      try {
-        const hash = engine.encodeState(mode, view.state.doc.toString());
-        if (typeof hash === 'string') {
-          const url = hash.startsWith('#') ? hash : `#${hash}`;
-          window.history.replaceState(null, '', url);
-        }
-      } catch {
-        /* non-fatal: sharing just won't update */
-      }
-    }
-
-    /** Clear the `#s=` fragment, leaving the rest of the URL untouched. */
-    function clearShareHash(): void {
-      try {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      } catch {
-        /* non-fatal: sharing just won't clear */
-      }
-    }
-
-    // Convert. `source` gates the `#s=` hash write/clear and the last-input
-    // record: the seed (init, decoded share state, restore) never rewrites the
-    // page's own URL.
+    // Convert. `source` gates the last-input record: the seed (init, decoded
+    // share state, restore) is not something the visitor typed.
     let timer: number | undefined;
     let running = false;
     let queued: Source | null = null;
@@ -860,7 +873,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     function fail(source: Source, message: string): void {
       lastOutput = '';
       hideActions();
-      if (source !== 'seed') clearShareHash();
       if (source !== 'type') {
         showError(message);
         return;
@@ -898,7 +910,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
           renderEmpty(outputBox!, warningsBox!, summaryEl!);
           lastOutput = '';
           hideActions();
-          if (userInitiated) clearShareHash();
           return;
         }
         const res: RunResult | ComposeResult =
@@ -919,10 +930,9 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
             res.warnings ?? [],
           );
           showActions(input, mode === 'run' ? 'docker run → Compose' : 'Compose → docker run');
-          if (userInitiated) {
-            writeShareHash();
-            recordToolLastInput(SLUG, JSON.stringify({ dir: mode, text: input }));
-          }
+          // A secret on screen also removes an older stored command, so this runs for the seed too.
+          const note = linkNote(input);
+          if (userInitiated || note) remember(SLUG, JSON.stringify({ dir: mode, text: input }), note);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unexpected error while converting.';
@@ -951,7 +961,11 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       saveBtn: snapSaveBtn,
       snapshotSelect: snapSelect,
       deleteBtn: snapDeleteBtn,
-      getValue: () => JSON.stringify({ dir: mode, text: view.state.doc.toString() }),
+      // '' stores nothing: the button is off as well, but that is only its look.
+      getValue: () => {
+        const text = view.state.doc.toString();
+        return linkNote(text) ? '' : JSON.stringify({ dir: mode, text });
+      },
       setValue: (value) => {
         let parsed: Partial<ShareState> | null = null;
         try {
@@ -971,15 +985,18 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     });
 
     // Initial chrome + auto-convert the seeded example/shared state. The seed
-    // run never rewrites the URL hash or records the input. The output pane is
+    // run never records the input. The output pane is
     // already server-rendered from `examples[0]` in the default run → compose
     // direction, so there is nothing to clear first.
     applyModeChrome();
+    syncNoSave();
     void run('seed');
     // Now that run() exists, every subsequent user edit converts live: no
     // example is on screen any more, so the pressed chip is released.
     onInputEdit = () => {
+      dropOldLink();
       setActiveChip(-1);
+      syncNoSave();
       schedule();
     };
     // Settle CM layout once the pane is laid out.

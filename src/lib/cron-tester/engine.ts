@@ -29,10 +29,13 @@
  *     a date matches if EITHER field matches (the Vixie-cron OR rule) — unless
  *     either field STARTS with "*" (e.g. "*\/2"): Vixie cron and cronie set
  *     DOM_STAR/DOW_STAR on that first character and then require BOTH.
+ *   - When the clocks go back, a job whose minute or hour field starts with "*"
+ *     (and @hourly) runs in both hours; any other job runs once (cronie's
+ *     MIN_STAR/HR_STAR, cron.c "case negative").
  */
 
 import type { CronResult, CronFields } from './types';
-import { isValidTimeZone, zoneClock, type WallTime, type ZoneClock } from './wall-clock';
+import { isValidTimeZone, zoneClock, zoneOffsetMinutes, type WallTime, type ZoneClock } from './wall-clock';
 
 /** Optional trailing argument on every public entry point. */
 export interface CronTimeOptions {
@@ -595,7 +598,7 @@ function dayMatches(p: ParsedCron, w: WallTime): boolean {
  * spring-forward silently swallowed the missing hour and `0 2 * * *` returned
  * no run at all that day. Stepping instants and reading the wall clock per
  * candidate means a nonexistent wall time is simply never produced, and a
- * repeated one is deduped below.
+ * repeated one is produced twice: see isRepeat() for which jobs keep both.
  *
  * Capped at a generous horizon so a never-firing expression terminates.
  */
@@ -612,9 +615,8 @@ function computeNextDates(p: ParsedCron, count: number, from: Date, timeZone: st
   // ~7000-year horizon and returned "next runs" from the 90th century.
   const deadline = epochMs + 5 * 366 * 24 * 60 * 60_000;
 
-  // On a fall-back the same wall minute occurs twice. Cron fires once, so keep
-  // the first instant and skip an identical consecutive wall reading.
-  let lastFiredKey = '';
+  // cronie's MIN_STAR / HR_STAR: these jobs run in both hours of a fall-back.
+  const followsClock = p.minute.star || p.hour.star;
 
   while (out.length < count && epochMs < deadline) {
     const w = clock.at(epochMs);
@@ -643,12 +645,8 @@ function computeNextDates(p: ParsedCron, count: number, from: Date, timeZone: st
       continue;
     }
 
-    if (matches(p, w)) {
-      const key = `${w.year}-${w.month}-${w.day}T${w.hour}:${w.minute}`;
-      if (key !== lastFiredKey) {
-        lastFiredKey = key;
-        out.push(new Date(epochMs));
-      }
+    if (matches(p, w) && (followsClock || !isRepeat(epochMs, timeZone))) {
+      out.push(new Date(epochMs));
     }
     epochMs += 60000;
   }
@@ -663,6 +661,21 @@ function computeNextDates(p: ParsedCron, count: number, from: Date, timeZone: st
  * boundary on a shortened day.
  */
 const DST_MARGIN_MIN = 120;
+
+/** Is this the second time the clock shows this minute, after a fall-back? */
+function isRepeat(epochMs: number, timeZone: string): boolean {
+  const offset = zoneOffsetMinutes(epochMs, timeZone);
+  const shift = zoneOffsetMinutes(epochMs - DST_MARGIN_MIN * 60000, timeZone) - offset;
+  return shift > 0 && zoneOffsetMinutes(epochMs - shift * 60000, timeZone) === offset + shift;
+}
+
+/** Does the clock show this minute twice, now or after a fall-back to come? */
+function isShownTwice(epochMs: number, timeZone: string): boolean {
+  if (isRepeat(epochMs, timeZone)) return true;
+  const offset = zoneOffsetMinutes(epochMs, timeZone);
+  const shift = offset - zoneOffsetMinutes(epochMs + DST_MARGIN_MIN * 60000, timeZone);
+  return shift > 0 && zoneOffsetMinutes(epochMs + shift * 60000, timeZone) === offset - shift;
+}
 
 /**
  * Could ANY minute of this calendar date match? Exactly the month/day half of
@@ -730,9 +743,20 @@ function formatRelative(d: Date, from: Date): string {
   return years === 1 ? 'in about 1 year' : `in about ${years} years`;
 }
 
+/**
+ * " EDT" or " EST" for a time that the clock shows twice, '' for any other.
+ * Always the en-US name: other locales write GMT-4 instead of EDT.
+ */
+function zoneNameIfTwice(d: Date, timeZone: string): string {
+  if (!isShownTwice(d.getTime(), timeZone)) return '';
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'short' }).formatToParts(d);
+  const name = parts.find((p) => p.type === 'timeZoneName')?.value;
+  return name ? ` ${name}` : '';
+}
+
 /** Render one fire time as "absolute · relative". */
 function formatRun(d: Date, from: Date, timeZone: string): string {
-  return `${formatAbsolute(d, timeZone)} · ${formatRelative(d, from)}`;
+  return `${formatAbsolute(d, timeZone)}${zoneNameIfTwice(d, timeZone)} · ${formatRelative(d, from)}`;
 }
 
 /* ------------------------------------------------------------------------- *

@@ -2,6 +2,7 @@
 title: "Why your GitHub Actions workflow didn't trigger"
 description: "Branch name mismatches, the AND-semantics of branches + paths, the ** glob requirement and paths-ignore on pull_request — with the fix for each."
 pubDate: 2026-06-07
+updatedDate: 2027-01-02
 tags: ["github-actions", "ci-cd", "debugging"]
 relatedTool:
   name: "GitHub Actions Expression & Trigger Tester"
@@ -36,11 +37,11 @@ Why it matters: there is no error message for "no workflow file here." It's the 
 `branches` and `tags` are glob patterns, and the glob rules are stricter than shell globs. A plain `*` matches **one path segment** — it stops at `/`. To match across slashes you need `**`.
 
 ```yaml
-# BAD — '*' does not cross '/', so 'release/1.2' never matches
+# BAD — '*' does not cross '/', so 'feature/login' never matches
 on:
   push:
     branches:
-      - 'release/*'   # matches release/1.2 ... actually this IS fine
+      - 'release/*'   # fine: matches release/1.2
       - 'feature*'    # matches 'feature' and 'featureX' but NOT 'feature/login'
 ```
 
@@ -56,7 +57,7 @@ on:
       - main
 ```
 
-The glob characters GitHub honors: `*` (any chars except `/`), `**` (any chars including `/`), `?` (one char), `+` (one or more of the preceding), `[]` character ranges, `!` at the start of a pattern to negate, and `\` to escape a special character (so `\*` matches a literal asterisk). Order matters for negation — a later `!pattern` excludes refs an earlier pattern included.
+[The glob characters GitHub honors](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#filter-pattern-cheat-sheet): `*` (any chars except `/`), `**` (any chars including `/`), `?` (zero or one of the preceding character), `+` (one or more of the preceding), `[]` character ranges, `!` at the start of a pattern to negate, and `\` to escape a special character (so `\*` matches a literal asterisk). Order matters for negation — a later `!pattern` excludes refs an earlier pattern included.
 
 Why it matters: `*` not crossing `/` is responsible for a huge share of "github actions branches filter not working" reports. When in doubt, reach for `**`.
 
@@ -77,7 +78,7 @@ on:
 
 A push to `main` that only touches `README.md` will **not** run this workflow — the branch matched, but no path did, and both must hold. People read this block as an OR and are baffled when docs-only commits skip CI.
 
-If you genuinely want "main pushes always, plus any branch when `src` changes," that's two separate filter sets, which `on:` can't express in one `push` block — you split it across triggers or use job-level `if:` conditions on `github.ref` instead.
+If you genuinely want "main pushes always, plus any branch when `src` changes," that's two separate filter sets, which `on:` can't express in one `push` block — you split it across triggers or use job-level `if:` conditions on `github.ref` instead. With `${{ }}`, put the whole condition inside the braces, or [the `if:` is always true](/blog/github-actions-if-condition-always-true/).
 
 ```yaml
 # FIXED — be explicit that you want both conditions, or drop one
@@ -93,14 +94,17 @@ Why it matters: the AND-semantics are documented in one sentence and contradict 
 
 ## 4. `paths` with no `branches` companion still needs a real ref
 
-A subtle corollary: when you filter `on.push.paths` and want it to apply across all branches, you don't need a `branches` block at all — omitting it means "all branches." But the moment you add `branches`, rule #3 kicks in. People sometimes add `branches: ['**']` thinking it's required for `paths` to work; it isn't, and adding it changes nothing because `**` matches every branch anyway. The thing to internalize is that a missing filter means "match everything," and a present filter narrows.
+A subtle corollary: when you filter `on.push.paths` and want it to apply across all branches, you don't need a `branches` block at all — omitting it means "all branches." But the moment you add `branches`, rule #3 kicks in. People sometimes add `branches: ['**']` thinking it's required for `paths` to work; it isn't. For branches it changes nothing, because `**` matches every branch anyway, but [it does stop pushes of tags](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushbranchestagsbranches-ignoretags-ignore). The thing to internalize is that a missing filter means "match everything," and a present filter narrows.
 
 ```yaml
-# These behave identically: paths applies to every branch
+# paths applies to every branch
 on:
   push:
     paths: ['src/**']
-# vs
+```
+
+```yaml
+# the same for branches; this one ignores tags
 on:
   push:
     branches: ['**']
@@ -120,9 +124,9 @@ on:
       - '**.md'
 ```
 
-Two more gotchas live here. First, path filters are evaluated against the **diff**, and GitHub only inspects up to 300 changed files (1,000 commits) — beyond that limit, path filtering gives up and the workflow runs (or is evaluated as if the filter passed). A giant force-push or a huge merge can trigger a workflow your `paths-ignore` "should" have skipped. Second, you cannot mix `paths` and `paths-ignore` in the same trigger; pick one.
+Two more gotchas live here. First, path filters are evaluated against the **diff**, and [GitHub compares at most 3,000 changed files](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons). If the only match comes after that, the workflow does **not** run. With more than 1,000 commits, or when the diff times out, it always runs. Second, you cannot mix `paths` and `paths-ignore` in the same trigger; pick one.
 
-Why it matters: `paths-ignore` is an all-or-nothing gate on the diff, and the 300-file ceiling means it's not a hard guarantee on large changes.
+Why it matters: `paths-ignore` is an all-or-nothing gate on the diff, and these limits mean it's not a hard guarantee on large changes.
 
 ## 6. `pull_request`, forks, and `pull_request_target`
 
@@ -137,7 +141,7 @@ on:
       - 'release/**'
 ```
 
-And `pull_request` from a fork is restricted: a first-time contributor's PR may require manual approval before any workflow runs, which looks identical to "didn't trigger." If you switched to `pull_request_target` to get around fork restrictions, note that it reads the workflow and triggers from the **base** branch's version of the file — and carries real security risk, covered in our [GitHub Actions security misconfigurations](/blog/github-actions-security-misconfigurations/) post.
+And `pull_request` from a fork is restricted: a first-time contributor's PR may require manual approval before any workflow runs, which looks identical to "didn't trigger." If you switched to `pull_request_target` to get around fork restrictions, note that it uses the workflow file from the [**default** branch](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target), that GitHub now [blocks it by default in affected public repositories](https://github.blog/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/), and that it carries real security risk, covered in our [GitHub Actions security misconfigurations](/blog/github-actions-security-misconfigurations/) post.
 
 ## A copy-paste filter cheat-sheet
 
@@ -159,7 +163,7 @@ on:
       - '**.md'
 ```
 
-Quick reference for the glob characters: `*` = any chars except `/`, `**` = any chars including `/`, `?` = one char, `+` = one-or-more of the preceding, `[a-z]` = range, leading `!` = negate, `\` = escape.
+Quick reference for the glob characters: `*` = any chars except `/`, `**` = any chars including `/`, `?` = zero or one of the preceding, `+` = one-or-more of the preceding, `[a-z]` = range, leading `!` = negate, `\` = escape.
 
 ## Stop guessing — replay your event
 

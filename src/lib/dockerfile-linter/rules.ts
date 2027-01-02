@@ -238,10 +238,13 @@ function df002(ctx: RuleContext): void {
  *  DF003 — COPY --from.
  * ────────────────────────────────────────────────────────────────────────── */
 
+/** One path component of an image name, as the Distribution reference grammar has it. */
+const IMAGE_NAME_RE = /^[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*$/;
+
 function df003(ctx: RuleContext): void {
   const { instructions, stages } = ctx.parsed;
   const detail =
-    '`--from` must name a stage defined EARLIER in the file, a stage index (counting from 0), or an external image reference. Anything else fails the build with "invalid from flag value".';
+    '`--from` must name a stage defined EARLIER in the file, a stage index (counting from 0), or an external image reference.';
 
   for (const instr of instructions) {
     if (instr.keyword !== 'COPY' || instr.stageIndex < 0) continue;
@@ -272,13 +275,32 @@ function df003(ctx: RuleContext): void {
     if (targetIndex === -1) {
       // Anything with a registry, path, tag or digest is a legal image reference.
       if (/[/:@]/.test(value)) continue;
+      if (value.startsWith('$')) {
+        ctx.add({
+          id: 'DF003',
+          severity: 'error',
+          title: `COPY --from=${value} uses a variable, and Docker does not fill it in here.`,
+          detail,
+          line: instr.line,
+          remediation: `Add a stage with \`FROM ${value} AS source\` and copy with \`--from=source\`.`,
+        });
+        continue;
+      }
+      // BuildKit asks the registry for any name that can be an image.
+      const canBeImage = IMAGE_NAME_RE.test(value);
+      const names = stages.filter((s) => s.name).map((s) => `\`${s.name}\``);
       ctx.add({
         id: 'DF003',
-        severity: 'error',
+        severity: canBeImage ? 'warning' : 'error',
         title: `COPY --from=${value} names no stage in this file.`,
-        detail: `“${value}” matches no \`AS\` name, and it carries no registry, tag or digest, so Docker cannot read it as an image either. ${detail}`,
+        detail: canBeImage
+          ? `“${value}” matches no \`AS\` name, so Docker reads it as the image \`${value}:latest\` and pulls it.`
+          : `“${value}” matches no stage, and it is not a valid image name either.`,
         line: instr.line,
-        remediation: `Check it against your \`AS\` names. If you meant an image, write it with a tag — for example \`${value}:latest\`.`,
+        remediation: canBeImage
+          ? `If you mean the image, write it with a tag, for example \`${value}:latest\`. If you mean a stage, ` +
+            (names.length > 0 ? `the names in this file are: ${names.join(', ')}.` : 'give that stage the name with `AS`.')
+          : 'Check it against your `AS` names. An image name has only lowercase letters, digits, and `.`, `_` or `-` between them.',
       });
       continue;
     }
@@ -400,8 +422,9 @@ const APT_INSTALL_RE = /\b(?:apt-get|apt)\s+(?:-[^\s]+\s+)*install\b/;
  */
 const APT_USES_INDEX_RE =
   /\b(?:apt-get|apt)\s+(?:-[^\s]+\s+)*(?:install|upgrade|dist-upgrade|full-upgrade)\b/;
-const APK_UPDATE_RE = /\bapk\s+(?:--?[^\s]+\s+)*update\b/;
-const APK_ADD_RE = /\bapk\s+(?:--?[^\s]+\s+)*add\b/;
+// One dash, then anything: "--x" is matched too, and each word can be read in one way only.
+const APK_UPDATE_RE = /\bapk\s+(?:-[^\s]+\s+)*update\b/;
+const APK_ADD_RE = /\bapk\s+(?:-[^\s]+\s+)*add\b/;
 const RPM_INSTALL_RE = /\b(dnf|yum|microdnf)\s+(?:-[^\s]+\s+)*(?:install|groupinstall)\b/;
 const RPM_CLEAN_RE = /\b(?:dnf|yum|microdnf)\s+clean\s+all\b/;
 

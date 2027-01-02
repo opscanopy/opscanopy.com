@@ -30,8 +30,7 @@
  *
  * Deep link + snapshots both carry the SAME `#s=` payload (resources + selector
  * + mode), so a restored snapshot brings the grammar toggle back with it. The
- * hash is written ONLY on a user-initiated eval that came back fully valid — a
- * boot seed never writes it, and neither does a run with an error diagnostic.
+ * address bar is read at boot and never written: only "Copy link" makes a link.
  *
  * Runtime contract (lazy-imported inside the boot closure so the engine, the
  * CodeMirror runtime and the plate theme code-split away from the page shell):
@@ -243,7 +242,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
   }
   @media (pointer: coarse) {
     .klt-seg__btn {
-      min-height: var(--control-h-md);
+      min-height: var(--control-h-lg);
     }
   }
   .klt-gloss {
@@ -652,6 +651,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
 
 <script>
   import { copyTextToClipboard } from '../lib/clipboard';
+  import { looksSecret } from '../lib/tool-state/last-input';
   import { getRestoredLastInput, recordToolLastInput, wireSnapshotUI } from '../lib/tool-state/wire';
   import { copyButtonFor, copyFromButton, setCopyStatus } from '../lib/playground-kit/copy';
   import { syncChipsByIndex, CHIP_SELECTOR } from '../lib/playground-kit/chips';
@@ -697,9 +697,11 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
   /* Nothing goes red until the typing has been idle this long. */
   const ERROR_HOLD_MS = 600;
   /* Past ~2000 chars a fragment stops being a dependable URL (browser, proxy and
-     chat-client limits), so we neither write it nor offer the share link — the
+     chat-client limits), so we do not offer the share link — the
      tester itself keeps working on pastes of any size. */
   const MAX_HASH_LEN = 2000;
+  /* This tool's own share fragment in the address, as opposed to a page anchor. */
+  const OWN_FRAGMENT = /[#&]s=/;
   /* DOM caps. The engine is linear and already caps at 500 resources; rendering
      500 cards × 100 clauses is what freezes the tab. Every cap states itself. */
 
@@ -829,7 +831,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     let highlightActiveLine: typeof import('@codemirror/view').highlightActiveLine;
     let defaultKeymap: typeof import('@codemirror/commands').defaultKeymap;
     // Named `cmHistory`, not `history`: a bare `history` would shadow
-    // `window.history`, which `writeHash` needs for replaceState.
+    // `window.history`, which `dropOpenedLink` needs for replaceState.
     let cmHistory: typeof import('@codemirror/commands').history;
     let historyKeymap: typeof import('@codemirror/commands').historyKeymap;
     let indentWithTab: typeof import('@codemirror/commands').indentWithTab;
@@ -880,7 +882,8 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     let mode: SelectorMode = 'expr';
     let evalTimer: number | undefined;
     let errTimer: number | undefined;
-    let lastWrittenHash: string | null = null;
+    /* The state the page started with, as a fragment — see dropOpenedLink. */
+    let openedWith = '';
     let liveReady = false;
 
     function clearTimers(): void {
@@ -1045,8 +1048,6 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       yamlLabel!.classList.toggle('sr-only', mode !== 'yaml');
     }
 
-    /* ---- Deep link ------------------------------------------------------- */
-
     function currentFragment(): string {
       try {
         return engine.encodeState({
@@ -1059,18 +1060,18 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       }
     }
 
-    function writeHash(fragment: string | null): void {
-      const target = fragment ?? '';
-      if (target === lastWrittenHash) return;
-      // Safari throttles replaceState (~100 per 30s) and throws — never let that
-      // break typing.
+    /* ---- Deep link -------------------------------------------------------
+       The address bar is read once, at boot, and never written with the
+       visitor's text: a link exists only as the payload of "Copy link". Once
+       the text differs from what the page was opened with, a fragment still
+       standing there would describe something else, so it is removed. Other
+       anchors (#reference) are left alone. --------------------------------- */
+
+    function dropOpenedLink(): void {
+      if (!OWN_FRAGMENT.test(window.location.hash) || currentFragment() === openedWith) return;
+      // Safari throttles replaceState and throws — never let that break typing.
       try {
-        if (fragment) {
-          window.history.replaceState(null, '', fragment);
-        } else {
-          window.history.replaceState(null, '', location.pathname + location.search);
-        }
-        lastWrittenHash = target;
+        window.history.replaceState(null, '', location.pathname + location.search);
       } catch {
         /* ignore */
       }
@@ -1113,15 +1114,14 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       setCanonical(null);
       const rest = result.diagnostics.filter((d) => d !== first);
       resultsBox!.innerHTML = errorHtml(first, source === 'commit', rest);
-      if (source !== 'seed') writeHash(null);
     }
 
     function evaluate(source: EvalSource): void {
       clearTimers();
+      if (source !== 'seed') dropOpenedLink();
       const resourcesText = view.state.doc.toString();
       if (resourcesText.trim().length === 0) {
         renderEmpty();
-        if (source !== 'seed') writeHash(null);
         return;
       }
 
@@ -1145,16 +1145,13 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
           shareBtn!.hidden = false;
           shareBtn!.dataset.copy = location.origin + location.pathname + location.search + fragment;
           // Gated on BOTH a fully valid run AND a user-initiated eval: a boot
-          // seed must never write the URL or the restore store.
-          if (source !== 'seed') {
-            writeHash(fragment);
-            recordToolLastInput(SLUG, fragment);
-          }
+          // seed must never write the restore store.
+          // Asked about the text: looksSecret cannot read the encoded form.
+          if (source !== 'seed' && !looksSecret(`${selectorText()}\n${resourcesText}`)) recordToolLastInput(SLUG, fragment);
         } else {
           // Too long to be a dependable link: keep testing, drop the share.
           shareBtn!.hidden = true;
           shareBtn!.dataset.copy = '';
-          if (source !== 'seed') writeHash(null);
         }
         return;
       }
@@ -1196,7 +1193,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       errTimer = window.setTimeout(() => showError(failed, 'type'), ERROR_HOLD_MS);
     }
 
-    /* ---- Seed (before any listener fires, so nothing writes the hash) ---- */
+    /* ---- Seed (before any listener fires) --------------------------------- */
 
     const firstExample = examples[0];
     let seedResources = firstExample?.resources ?? '';
@@ -1226,7 +1223,10 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       /* malformed fragment — fall through to the restore/example tiers */
     }
     if (!fromHash) {
-      const restored = getRestoredLastInput(SLUG);
+      const restored = getRestoredLastInput(SLUG, (stored) => {
+        const state = engine.decodeState(stored);
+        return state && `${state.selector}\n${state.resources}`;
+      });
       if (restored) {
         try {
           const state = engine.decodeState(restored);
@@ -1367,7 +1367,9 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       },
     });
 
-    /* ---- First render: never writes the hash ---------------------------- */
+    openedWith = currentFragment();
+
+    /* ---- First render ---------------------------------------------------- */
 
     evaluate('seed');
     liveReady = true;

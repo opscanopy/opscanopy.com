@@ -5,7 +5,7 @@
  * A no-framework, server-rendered shell hydrated by a single module <script>
  * that lazily boots two CodeMirror 6 editors (Rules + Test), wires the example
  * chips, live test runs with a "Run now" control, and Copy link (the state
- * encoded in the URL hash). It is fully usable offline once loaded.
+ * encoded in the part of its address after #). It is fully usable offline once loaded.
  *
  * Built on the playground kit (src/components/playground/*): ExampleChips,
  * two EditorPanes (each a FigureCap over its CodeMirror host, seeded with a
@@ -30,6 +30,7 @@
  *           diff?: { expected?: string; actual?: string }
  *         }>
  *       }
+ *   ../lib/alertlint/share → (imported statically: small, and not in the engine)
  *     encodeState(rulesYaml: string, testYaml: string) => string  // hash fragment
  *     decodeState() => { rules: string; test: string } | null
  *   ../lib/alertlint/examples →
@@ -516,8 +517,10 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 <script>
   import type { EditorView } from '@codemirror/view';
   import type { RunResult } from '../lib/alertlint/types';
+  import { decodeState, encodeState } from '../lib/alertlint/share';
   import { LOADING_HTML, countsText, errorHtml, formatDuration, resultsHtml } from '../lib/alertlint/render';
   import { getRestoredLastInput, recordToolLastInput, wireSnapshotUI } from '../lib/tool-state/wire';
+  import { createEvalRunner } from '../lib/eval-worker/runner';
   import { wireCopyButtons } from '../lib/playground-kit/copy';
   import { syncChipsByIndex, CHIP_SELECTOR } from '../lib/playground-kit/chips';
 
@@ -531,11 +534,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
      engine gains a field the render code reads (`import type` is erased at
      build time, so it does not affect code-splitting). */
 
-  type EngineModule = {
-    runTests: (rulesYaml: string, testYaml: string) => RunResult | Promise<RunResult>;
-    encodeState: (rulesYaml: string, testYaml: string) => string;
-    decodeState: () => { rules: string; test: string } | null;
-  };
   type ExampleRaw = Record<string, unknown>;
   type Example = { name: string; rules: string; test: string };
 
@@ -614,6 +612,19 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     container.innerHTML = resultsHtml(result);
   }
 
+  /**
+   * The address never takes the pasted text; only "Copy link" makes a link. A
+   * page opened from one drops it as soon as the text is no longer the linked one.
+   */
+  function dropLink(): void {
+    if (!/[#&]s=/.test(window.location.hash)) return;
+    try {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    } catch {
+      /* Safari limits replaceState; the next change tries again */
+    }
+  }
+
   /* ---- Instance init -------------------------------------------------------- */
 
   async function init(root: HTMLElement): Promise<void> {
@@ -650,9 +661,9 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     wireCopyButtons(root, { status: copyStatus });
     shareBtn.title = 'This link encodes your alert rules — review before sharing.';
 
-    // Lazily load CodeMirror + the plate theme + the engine + examples (kept
-    // out of the initial path so the CM runtime code-splits into its own chunk).
-    let engine: EngineModule;
+    // Lazily load CodeMirror + the plate theme + examples (kept out of the
+    // initial path so the CM runtime code-splits into its own chunk). The engine
+    // is not among them: it runs in the worker below.
     let examples: Example[] = [];
     let makeEditor: (host: HTMLElement, doc: string, label: string) => EditorView;
     let setEditorDoc: (view: EditorView, doc: string) => void;
@@ -663,7 +674,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         { defaultKeymap, history: cmHistory, historyKeymap, indentWithTab },
         { yaml },
         { plate },
-        engineMod,
         examplesMod,
       ] = await Promise.all([
         import('@codemirror/state'),
@@ -671,10 +681,8 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         import('@codemirror/commands'),
         import('@codemirror/lang-yaml'),
         import('../lib/playground-kit/cm-theme'),
-        import('../lib/alertlint/engine'),
         import('../lib/alertlint/examples'),
       ]);
-      engine = engineMod as unknown as EngineModule;
       examples = normaliseExamples((examplesMod as { examples?: unknown }).examples);
 
       // Size only (the plate theme owns colour; global.css owns the focus
@@ -724,7 +732,9 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
             // Live eval: re-run the tests once the documents settle, so the
             // panel never describes rules that are no longer in the editors.
             EditorView.updateListener.of((u) => {
-              if (u.docChanged) scheduleLive();
+              if (!u.docChanged) return;
+              dropLink();
+              scheduleLive();
             }),
           ],
         });
@@ -751,7 +761,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     let seedTest = seedExample.test;
     let fromShare = false;
     try {
-      const decoded = engine.decodeState();
+      const decoded = decodeState();
       if (decoded && (decoded.rules || decoded.test)) {
         seedRules = decoded.rules ?? '';
         seedTest = decoded.test ?? '';
@@ -782,7 +792,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
     /* ---- Live evaluation ---------------------------------------------------
      * ~220ms after either document settles the tests re-run quietly (no
-     * spinner, no loading flash, no hash write). Calm errors: a live run that
+     * spinner, no loading flash). Calm errors: a live run that
      * fails to parse holds the previous panel and reveals the error only after
      * ~600ms of idle in total. `liveReady` keeps the seed and example
      * dispatches from firing it.                                            */
@@ -875,8 +885,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       let url = '';
       if (rulesDoc !== null) {
         try {
-          const hash = engine.encodeState(rulesDoc, testDoc);
-          if (typeof hash === 'string') url = `${window.location.href.split('#')[0]}${hash.startsWith('#') ? hash : `#${hash}`}`;
+          url = `${window.location.href.split('#')[0]}${encodeState(rulesDoc, testDoc)}`;
         } catch {
           url = '';
         }
@@ -885,10 +894,15 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       shareBtn.dataset.copy = url;
     }
 
+    // Evaluation runs in a worker with a time limit (src/lib/eval-worker/).
+    const evaluator = createEvalRunner<[string, string], RunResult>({
+      spawn: () => new Worker(new URL('../lib/eval-worker/loki.worker.ts', import.meta.url), { type: 'module' }),
+      fallback: async (rules, test) => (await import('../lib/alertlint/engine')).runTests(rules, test),
+    });
+
     // Run — non-blocking. A deliberate run shows the loading state and a
-    // spinner in Run now; a live (debounced) or seed run is quiet. Only a
-    // deliberate run rewrites the address bar; only the seed skips the
-    // last-input record (it is not something the visitor typed).
+    // spinner in Run now; a live (debounced) or seed run is quiet. Only the
+    // seed skips the last-input record (it is not something the visitor typed).
     type RunOpts = { live?: boolean; showErrors?: boolean; seed?: boolean };
     let running = false;
     let rerun: RunOpts | null = null;
@@ -903,6 +917,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       const quiet = live || seeded;
       if (running) {
         rerun = opts;
+        evaluator.cancel(); // the newer input replaces the running one
         return;
       }
       running = true;
@@ -944,7 +959,8 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       try {
         const rulesDoc = rulesView.state.doc.toString();
         const testDoc = testView.state.doc.toString();
-        const result = await Promise.resolve(engine.runTests(rulesDoc, testDoc));
+        const result = await evaluator.run(rulesDoc, testDoc);
+        if (result === null) return; // replaced by a newer input
         if (!seeded) recordToolLastInput(SLUG, JSON.stringify({ rules: rulesDoc, test: testDoc }));
         const failed = !result || result.ok === false || Boolean(result.error);
         if (live && failed && opts.showErrors !== true) {
@@ -955,16 +971,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
           renderResults(resultsBox!, summaryEl!, result);
           if (failed) setShare(null);
           else setShare(rulesDoc, testDoc);
-          // Persist current state into the URL hash without a history entry —
-          // a deliberate run only (Safari rate-limits replaceState).
-          if (!quiet && !failed) {
-            try {
-              const hash = engine.encodeState(rulesDoc, testDoc);
-              if (typeof hash === 'string') window.history.replaceState(null, '', hash.startsWith('#') ? hash : `#${hash}`);
-            } catch {
-              /* non-fatal: sharing just won't update */
-            }
-          }
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unexpected error while running tests.';
@@ -1025,7 +1031,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
     // Run once on load over whatever the editors hold (the seed, a deep link
     // or a restored input) so the client state matches the panel. The seed
-    // run never rewrites the URL hash or records a last input.
+    // run never records a last input.
     void run({ seed: true });
     // Only now may keystrokes drive the panel (seed dispatches must not).
     liveReady = true;

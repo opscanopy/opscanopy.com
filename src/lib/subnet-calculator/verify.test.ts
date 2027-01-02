@@ -189,3 +189,11 @@ describe('subnet verifyClaims()', () => {
     ).not.toThrow();
   });
 });
+
+describe('a mask on its own', () => {
+  it('has no network to check claims against', () => {
+    const r = verifyClaims('255.255.255.0', { usableHosts: '254' });
+    expect(r.valid).toBe(false);
+    expect(r.error).toBe('255.255.255.0 is a netmask without an address. Type an address in front of it, like 10.0.0.0/24.');
+  });
+});

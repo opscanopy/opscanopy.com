@@ -326,3 +326,21 @@ describe('review fixes (2026-10-07)', () => {
     expect(r.warnings).toContain('CPU limit is below the CPU request — Kubernetes will reject this pod.');
   });
 });
+
+describe('KR1: CPU quantities that Kubernetes refuses', () => {
+  it.each(['0x10', '0b1', '1e3m', '100 m', '0x10m', 'Infinity'])('KR1 refuses %s', (cpuRequest) => {
+    const r = calculate({ cpuRequest });
+    expect(r.valid).toBe(false);
+    expect(r.error).toBe(`cpuRequest "${cpuRequest}" is not a valid CPU quantity.`);
+  });
+
+  it.each([
+    ['.5', '500m (0.5 cores)'],
+    ['1.', '1000m (1 core)'],
+    ['1e-1', '100m (0.1 cores)'],
+    ['+2', '2000m (2 cores)'],
+    ['0.5m', '1m (0.001 cores)'],
+  ])('KR1 still reads %s', (cpuRequest, value) => {
+    expect(calculate({ cpuRequest }).rows.find((r) => r.label.startsWith('CPU request'))?.value).toBe(value);
+  });
+});

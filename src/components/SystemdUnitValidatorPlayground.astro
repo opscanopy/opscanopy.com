@@ -25,11 +25,8 @@
  * tooltips, and `escapeHtml()` on every injected value — including values
  * that land inside an HTML attribute.
  *
- * Deep link: `createHashState('unit')` (`src/lib/hash-state.ts`). The fragment is
- * written ONLY after a valid, user-initiated evaluation — never on the boot seed,
- * which would hand every first-time visitor a shareable URL for input they never
- * typed. Hash logic is ported from CidrCheckerPlayground, NOT from
- * SubnetCalculatorPlayground, which writes during its own boot seed.
+ * Deep link: `createHashState('unit')` (`src/lib/hash-state.ts`), read at boot and
+ * never written: only "Copy link" makes a link.
  *
  * Runtime contract (lazy-imported inside the boot closure so the engine, the
  * CodeMirror runtime and the plate theme code-split away from the page shell):
@@ -211,7 +208,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
   }
   @media (pointer: coarse) {
     .su-scope__btn {
-      min-height: var(--control-h-md);
+      min-height: var(--control-h-lg);
     }
   }
   .su-kind {
@@ -512,7 +509,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     }
     .su-results :global(.su-jump),
     .su-results :global(.su-directive) {
-      min-height: var(--control-h-md);
+      min-height: var(--control-h-lg);
       padding-inline: 10px;
     }
   }
@@ -538,6 +535,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
 <script>
   import { base64UrlDecode, base64UrlEncode } from '../lib/codec';
   import { createHashState } from '../lib/hash-state';
+  import { looksSecret } from '../lib/tool-state/last-input';
   import { getRestoredLastInput, recordToolLastInput, wireSnapshotUI } from '../lib/tool-state/wire';
   import { wireCopyButtons } from '../lib/playground-kit/copy';
   import { syncChipsByIndex, CHIP_SELECTOR } from '../lib/playground-kit/chips';
@@ -572,9 +570,11 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
   /* Nothing goes red until the typing has been idle this long. */
   const ERROR_HOLD_MS = 600;
   /* Past ~2000 chars a fragment stops being a dependable URL (browser, proxy and
-     chat-client limits), so we neither write it nor offer the share link — the
+     chat-client limits), so we do not offer the share link — the
      validator itself keeps working on files of any size. */
   const MAX_HASH_LEN = 2000;
+  /* This tool's own share fragment in the address, as opposed to a page anchor. */
+  const OWN_FRAGMENT = /^#unit=/;
 
   function boot(): void {
     document.querySelectorAll<HTMLElement>(ROOT_SEL).forEach((root) => {
@@ -728,7 +728,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     let highlightActiveLine: typeof import('@codemirror/view').highlightActiveLine;
     let defaultKeymap: typeof import('@codemirror/commands').defaultKeymap;
     // Named `cmHistory`, not `history`: a bare `history` would shadow
-    // `window.history`, which the hash state needs for replaceState.
+    // `window.history`, which `dropOpenedLink` needs for replaceState.
     let cmHistory: typeof import('@codemirror/commands').history;
     let historyKeymap: typeof import('@codemirror/commands').historyKeymap;
     let indentWithTab: typeof import('@codemirror/commands').indentWithTab;
@@ -770,6 +770,8 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     let uiState: UiState = 'empty';
     let evalTimer: number | undefined;
     let errTimer: number | undefined;
+    /* The share payload the page started with — see dropOpenedLink. */
+    let openedWith = '';
     let liveReady = false;
     let scope: Scope = 'system';
 
@@ -916,6 +918,24 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       });
     }
 
+    /* ---- Deep link -------------------------------------------------------
+       The address bar is read once, at boot, and never written with the
+       visitor's text: a link exists only as the payload of "Copy link". Once
+       the text differs from what the page was opened with, a fragment still
+       standing there would describe something else, so it is removed. Other
+       anchors (#reference) are left alone. --------------------------------- */
+
+    function dropOpenedLink(): void {
+      if (!OWN_FRAGMENT.test(window.location.hash)) return;
+      if (encodeShare(view.state.doc.toString(), scope) === openedWith) return;
+      // Safari throttles replaceState and throws — never let that break typing.
+      try {
+        window.history.replaceState(null, '', location.pathname + location.search);
+      } catch {
+        /* ignore */
+      }
+    }
+
     /* ---- Render ---------------------------------------------------------- */
 
     function renderEmpty(): void {
@@ -951,15 +971,14 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       setSummary('Could not check', true);
       setKind('—');
       resultsBox!.innerHTML = errorHtml(message, source === 'commit');
-      if (source !== 'seed') hashState.write(null);
     }
 
     function evaluate(source: EvalSource): void {
       clearTimers();
+      if (source !== 'seed') dropOpenedLink();
       const text = view.state.doc.toString();
       if (text.trim() === '') {
         renderEmpty();
-        if (source !== 'seed') hashState.write(null);
         return;
       }
 
@@ -992,19 +1011,16 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
         // last-input store takes, and it used to be forgotten entirely. The stored
         // value is the share payload, scope included — see the note on `encodeShare`:
         // restoring the text without the scope shows findings for a unit nobody has.
-        if (source !== 'seed') recordToolLastInput(SLUG, payload);
+        // looksSecret is asked about the text, because it cannot read the encoded form.
+        if (source !== 'seed' && !looksSecret(text)) recordToolLastInput(SLUG, payload);
         if (hashState.build(payload).length <= MAX_HASH_LEN) {
           shareBtn!.hidden = false;
           shareBtn!.dataset.copy =
             location.origin + location.pathname + location.search + hashState.build(payload);
-          // Gated on BOTH a fully valid check AND a user-initiated eval: a boot
-          // seed must never write the URL or the restore store.
-          if (source !== 'seed') hashState.write(payload);
         } else {
           // Too long to be a dependable link: keep checking, drop the share.
           shareBtn!.hidden = true;
           shareBtn!.dataset.copy = '';
-          if (source !== 'seed') hashState.write(null);
         }
         return;
       }
@@ -1027,7 +1043,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       errTimer = window.setTimeout(() => showError(message, 'type'), ERROR_HOLD_MS);
     }
 
-    /* ---- Seed (before any listener fires, so nothing writes the hash) ---- */
+    /* ---- Seed (before any listener fires) --------------------------------- */
 
     const firstExample = examples[0];
     let seedText = firstExample?.unit ?? '';
@@ -1044,7 +1060,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       // scope comes back with the text. A raw-text value written by an older build
       // is not base64, so it falls through to `decodeShare`'s raw-text form and
       // restores exactly as it used to.
-      const restored = decodeShare(getRestoredLastInput(SLUG));
+      const restored = decodeShare(getRestoredLastInput(SLUG, (stored) => decodeShare(stored)?.text));
       if (restored !== null && restored.text.trim() !== '') {
         seedText = restored.text;
         seedChip = null;
@@ -1124,7 +1140,9 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       },
     });
 
-    /* ---- First render: never writes the hash ---------------------------- */
+    openedWith = encodeShare(view.state.doc.toString(), scope);
+
+    /* ---- First render ---------------------------------------------------- */
 
     evaluate('seed');
     liveReady = true;

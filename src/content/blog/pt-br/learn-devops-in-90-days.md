@@ -2,6 +2,7 @@
 title: "Aprenda DevOps em 90 dias: de desenvolvedor a engenheiro"
 description: "Por que criamos o Mission: 90 Days DevOps — um caminho gratuito, dia a dia, do Linux ao Kubernetes com missões de incidente jogáveis, e os tradeoffs honestos."
 pubDate: 2026-07-12
+updatedDate: 2027-01-02
 tags: ["devops", "career", "learning"]
 lang: pt-br
 translationOf: "learn-devops-in-90-days"
@@ -14,7 +15,7 @@ relatedTool:
 
 Existe um momento de que todo engenheiro de operações novato se lembra: a primeira vez em que algo real quebra. O tutorial terminou semanas atrás, o caminho feliz não está em lugar nenhum à vista, e um pod está travado em `CrashLoopBackOff` — ou um cron job parou silenciosamente, ou o site inteiro responde 502. Tutoriais ensinam comandos. Incidentes formam engenheiros.
 
-Essa lacuna é o motivo pelo qual criamos o [Mission: 90 Days DevOps](/mission-90/) — um programa gratuito e guiado que leva você do seu primeiro comando no terminal a pronto para o mercado em 90 dias, com uma lição focada por dia e uma missão de incidente guiada por história para resolver ao fim de cada semana. Todos os 90 dias e todas as 10 missões já estão no ar. Sem cadastro, sem barreira de e-mail, sem paywall; seu progresso fica salvo no seu próprio navegador. Este post explica o que há no programa, a ordem e o porquê dela, e as decisões de design por trás de tudo — inclusive as que envolvem tradeoffs reais.
+Essa lacuna é o motivo pelo qual criamos o [Mission: 90 Days DevOps](/mission-90/) — um programa gratuito e guiado que leva você do seu primeiro comando no terminal a pronto para o mercado em 90 dias, com uma lição focada por dia e dez missões de incidente guiadas por história para resolver ao longo do caminho. Todos os 90 dias e todas as 10 missões já estão no ar. Sem cadastro, sem barreira de e-mail, sem paywall; seu progresso fica salvo no seu próprio navegador. Este post explica o que há no programa, a ordem e o porquê dela, e as decisões de design por trás de tudo — inclusive as que envolvem tradeoffs reais.
 
 ## A regra de ordenação: cada camada precisa permitir depurar a camada acima dela
 
@@ -28,7 +29,7 @@ A ordem do programa vem de uma única regra: **cada camada precisa permitir depu
 
 Por isso os 90 dias seguem Linux primeiro, contêineres em segundo, nuvem em terceiro, orquestração em quarto e preparação para o emprego por último — 45 a 60 minutos por dia, cerca de 80 horas de trabalho principal no total. É um compromisso de verdade, não uma promessa de "10 minutos por dia", mas cabe ao lado de um emprego em tempo integral, e 90 dias é curto o bastante para você enxergar a linha de chegada desde o Dia 1.
 
-![O caminho de 90 dias: cinco fases, dos fundamentos de Linux até pronto para o mercado, com uma missão de incidente fechando cada semana](/blog/learn-devops-in-90-days-diagram.svg)
+![O caminho de 90 dias: cinco fases, dos fundamentos de Linux até pronto para o mercado, com dez missões de incidente ao longo do percurso](/blog/learn-devops-in-90-days-diagram.svg)
 
 ## As cinco fases
 
@@ -38,7 +39,7 @@ Por isso os 90 dias seguem Linux primeiro, contêineres em segundo, nuvem em ter
 
 **Fase 3 — AWS (Dias 46–65).** IAM e VPC primeiro — porque a maior parte da confusão na AWS é "por que essa coisa não consegue falar com aquela outra", e a resposta quase sempre é um security group ou uma rota de sub-rede — depois S3, RDS, load balancers e monitoramento. O **Projeto 2** implanta o mesmo contêiner `linkstash` do jeito certo: ECS Fargate atrás de um ALB com RDS Postgres em duas zonas de disponibilidade.
 
-**Fase 4 — Kubernetes e Terraform (Dias 66–85).** Pods, Services, configuração, probes, ingress e Helm — praticados primeiro em clusters `kind` locais, onde errar não custa nada — e depois Terraform, para que a infraestrutura vire código revisável em vez de cliques no console. O **Projeto 3** é o projeto de conclusão: `linkstash` de novo, agora em k3s em uma única instância EC2, provisionada inteiramente por Terraform, empacotado como um Helm chart e servido com TLS de verdade por Traefik e cert-manager.
+**Fase 4 — Kubernetes e Terraform (Dias 66–85).** Pods, Services, configuração, probes, ingress e Helm — praticados primeiro em clusters `kind` locais, onde errar não custa nada — e depois Terraform, para que a infraestrutura vire código revisável em vez de cliques no console. Leia cada plano antes de aplicá-lo: [`# forces replacement`](/pt-br/blog/terraform-forces-replacement/) significa que um recurso é destruído e criado de novo. O **Projeto 3** é o projeto de conclusão: `linkstash` de novo, agora em k3s em uma única instância EC2, provisionada inteiramente por Terraform, empacotado como um Helm chart e servido com TLS de verdade por Traefik e cert-manager.
 
 **Fase 5 — Pronto para o mercado (Dias 86–90).** A parte que todo roadmap pula: transformar o trabalho em uma contratação. Um currículo reconstruído em torno dos três projetos, polimento do portfólio e do GitHub, fundamentos de gestão de incidentes — níveis de severidade, postmortems sem culpados, error budgets — e um treino de entrevista. Cada dia do programa termina com três a cinco perguntas de entrevista, então no Dia 86 você já terá respondido mais de 300.
 
@@ -50,11 +51,11 @@ O `linkstash` é containerizado na Fase 2, implantado na AWS na Fase 3 e orquest
 
 ## Incidentes são o currículo, não um bônus
 
-Ler sobre `journalctl` e usá-lo às 00:14 durante uma queda são habilidades diferentes, e só uma delas é um emprego. Por isso os fechamentos de semana não são quizzes — são **missões**: simulações de incidente guiadas por história que rodam em um terminal no seu navegador. Sem configuração, sem conta na nuvem, sem precisar escrever código.
+Ler sobre `journalctl` e usá-lo às 00:14 durante uma queda são habilidades diferentes, e só uma delas é um emprego. Por isso dez dos 90 dias são construídos em torno de **missões**: simulações de incidente guiadas por história que rodam em um terminal no seu navegador. Sem configuração, sem conta na nuvem, sem precisar escrever código.
 
-Você começa a primeira semana com *Server Down!* — um servidor web de produção está fora do ar às 2 da manhã e você precisa encontrar o processo descontrolado, matá-lo e trazer o nginx de volta. Na última semana você enfrenta *The Midnight Outage*: um SEV-1 em que uma única mudança de security group vira uma cascata de health checks falhando no load balancer, um failover de DNS e pods na região de contingência que não conseguem iniciar porque alguém apagou o Secret que eles montam. A correção precisa acontecer **do upstream para baixo** — reabrir o caminho de rede, restaurar o Secret e então confirmar que o DNS se recuperou — nessa ordem, porque reiniciar pods nunca foi o problema.
+A primeira vem no dia 7, *Server Down!* — um servidor web de produção está fora do ar às 2 da manhã e você precisa encontrar o processo descontrolado, matá-lo e trazer o nginx de volta. No dia 90 você enfrenta *The Midnight Outage*: um SEV-1 em que uma única mudança de security group vira uma cascata de health checks falhando no load balancer, um failover de DNS e pods na região de contingência que não conseguem iniciar porque alguém apagou o Secret que eles montam. A correção precisa acontecer **do upstream para baixo** — reabrir o caminho de rede, restaurar o Secret e então confirmar que o DNS se recuperou — nessa ordem, porque reiniciar pods nunca foi o problema.
 
-No meio do caminho: um mistério de DNS, um bloqueio por permissões, uma stack de contêineres em crash loop, um pipeline de CI quebrado, uma conta surpresa da AWS, uma tabela de produção apagada, um cluster Kubernetes em caos e um lock de estado do Terraform preso. Dez missões, cada uma ensaiando exatamente o loop de diagnóstico que a sua semana ensinou.
+No meio do caminho: um mistério de DNS, um bloqueio por permissões, uma stack de contêineres em crash loop, um pipeline de CI quebrado, uma conta surpresa da AWS, uma tabela de produção apagada, um cluster Kubernetes em caos e um lock de estado do Terraform preso. Dez missões, cada uma ensaiando o loop de diagnóstico que os dias anteriores ensinaram.
 
 ## Projetado para custar (quase) nada
 

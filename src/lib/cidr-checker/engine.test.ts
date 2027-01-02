@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { check } from './engine';
 import { examples } from './examples';
+import { MIXED_ADDRESS_TYPES, formatAddr, networkAddr, parseCidr, relate } from '../ip-core';
 
 describe('cidr-checker check()', () => {
   describe('aggregation — minimal covering set', () => {
@@ -334,6 +335,17 @@ describe('cidr-checker check()', () => {
       expect(elapsed).toBeLessThan(1000);
     }, 180000);
 
+    it('answers 2,000 addresses against 2,000 ranges in well under a second', () => {
+      const hosts = Array.from({ length: 2000 }, (_, i) => `10.${i >> 8}.${i & 255}.7`);
+      const input = `${hosts.join('\n')}\n${manyBlocks(2000, 1)}`;
+      const t0 = performance.now();
+      const r = check(input);
+      const elapsed = performance.now() - t0;
+      expect(r.membership).toHaveLength(2000);
+      expect(r.membership.every((m, i) => m.matches[0] === `10.${i >> 8}.${i & 255}.0/24`)).toBe(true);
+      expect(elapsed).toBeLessThan(1000);
+    }, 180000);
+
     it('stays fast when one supernet collides with all 4,000', () => {
       const input = `10.0.0.0/8\n${manyBlocks(4000, 2)}`;
       const t0 = performance.now();
@@ -400,5 +412,84 @@ describe('cidr-checker check()', () => {
       expect(r.membership[0].status).toBe('in');
       expect(r.aggregated[0].cidrs).toEqual(['10.0.0.0/24', '172.16.0.0/12']);
     });
+  });
+
+  // The membership verdict, stated the long way round: every address against
+  // every range of its family, longest prefix first, each range named once.
+  describe('membership equals the address-by-range definition', () => {
+    function byDefinition(lines: string[]) {
+      const ranges = lines.filter((l) => l.includes('/')).map((l) => parseCidr(l)!);
+      return lines
+        .filter((l) => !l.includes('/'))
+        .map((l) => {
+          const host = parseCidr(l)!;
+          const family = ranges.filter((r) => r.version === host.version);
+          const inside = family.filter((r) => ['within', 'equal'].includes(relate(host, r)));
+          const matches = [...inside]
+            .sort((a, b) => b.prefix - a.prefix)
+            .map((r) => `${formatAddr(r.version, networkAddr(r))}/${r.prefix}`);
+          return {
+            ip: formatAddr(host.version, host.addr),
+            version: host.version,
+            status: family.length === 0 ? 'no-ranges' : inside.length > 0 ? 'in' : 'not-in',
+            matches: [...new Set(matches)],
+            rangeCount: family.length,
+          };
+        });
+    }
+
+    // A small fixed generator, so every run checks the same lists.
+    function generator(seed: number): (n: number) => number {
+      let x = seed;
+      return (n) => {
+        x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff;
+        return (x >>> 8) % n;
+      };
+    }
+
+    it('on 300 mixed lists of IPv4 and IPv6 lines', () => {
+      const pick = generator(42);
+      for (let list = 0; list < 300; list++) {
+        const lines = Array.from({ length: 1 + pick(40) }, () => {
+          const v6 = pick(3) === 0;
+          const addr = v6
+            ? `2001:db8:${pick(3).toString(16)}::${pick(6).toString(16)}`
+            : `10.${pick(2)}.${pick(3)}.${pick(5)}`;
+          return pick(2) === 0 ? addr : `${addr}/${pick(4) === 0 ? pick(v6 ? 129 : 33) : (v6 ? 120 : 24) + pick(9)}`;
+        });
+        expect(check(lines.join('\n')).membership, lines.join(' ')).toEqual(byDefinition(lines));
+      }
+    });
+
+    it('at both ends of the prefix scale', () => {
+      const lines = ['0.0.0.0', '255.255.255.255', '::', '::1', '0.0.0.0/0', '255.255.255.255/32', '::/0', '::1/128', '::/127', '0.0.0.0/0'];
+      expect(check(lines.join('\n')).membership).toEqual(byDefinition(lines));
+    });
+  });
+});
+
+describe('address type, ports and comments', () => {
+  it('a block of more than one type is called mixed', () => {
+    const r = check('10.0.0.0/7\n10.0.0.0/8\nfc00::/6');
+    expect(r.entries.map((e) => e.type)).toEqual([MIXED_ADDRESS_TYPES, expect.stringMatching(/^Private/), MIXED_ADDRESS_TYPES]);
+  });
+
+  it.each([
+    ['10.0.0.5:443', '10.0.0.5'],
+    ['[2001:db8::1]:443', '2001:db8::1'],
+    ['[fe80::1%eth0]:443', 'fe80::1'],
+  ])('%s: the error names the port', (line, address) => {
+    expect(check(line).entries[0].error).toBe(`This is an address with a port. Remove the port: ${address}`);
+  });
+
+  it('a comment after a block is ignored', () => {
+    const r = check('10.0.0.0/24 # office\n10.0.1.0/24\t# lab\n10.0.1.9 # printer');
+    expect(r.entries.every((e) => e.ok)).toBe(true);
+    expect(r.aggregated[0].cidrs).toEqual(['10.0.0.0/23']);
+    expect(r.membership).toMatchObject([{ ip: '10.0.1.9', status: 'in', matches: ['10.0.1.0/24'] }]);
+  });
+
+  it('a / in the comment does not turn an address into a range', () => {
+    expect(check('10.0.0.5 # a/b\n10.0.0.0/24').entries[0].role).toBe('ip');
   });
 });

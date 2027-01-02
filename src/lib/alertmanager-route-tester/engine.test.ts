@@ -335,7 +335,7 @@ route:
     expect(r.warnings.some((w) => /without "key=value"/i.test(w))).toBe(true);
   });
 
-  it('an invalid regex in match_re cannot match (no throw)', () => {
+  it('an invalid regex in match_re is a load error (no throw)', () => {
     const TREE = `
 route:
   receiver: 'default'
@@ -345,11 +345,12 @@ route:
         env: '([unclosed'
 `;
     const r = matchRoute(TREE, 'env=anything');
-    expect(r.ok).toBe(true);
-    expect(r.matches![0].receiver).toBe('default');
+    expect(r.ok).toBe(false);
+    expect(r.matches).toBeUndefined();
+    expect(r.error).toContain('does not compile: missing closing `]`');
   });
 
-  it('warns when a resolved path has no receiver anywhere up the chain', () => {
+  it('refuses a root route without a receiver', () => {
     const TREE = `
 route:
   routes:
@@ -357,9 +358,11 @@ route:
         team: a
 `;
     const r = matchRoute(TREE, 'team=a');
-    expect(r.ok).toBe(true);
-    expect(r.matches![0].receiver).toBe('');
-    expect(r.warnings.some((w) => /NO receiver/i.test(w))).toBe(true);
+    expect(r.ok).toBe(false);
+    expect(r.matches).toBeUndefined();
+    expect(r.error).toBe(
+      'Alertmanager would refuse to load this config: root route must specify a default receiver.',
+    );
   });
 
   it('quoted label values are unquoted and unescaped', () => {
@@ -592,7 +595,7 @@ route:
   routes:
     - receiver: 'bad-re'
       match_re:
-        env: '([unclosed'
+        env: '(?P<site>anything)'
 `;
     const r = matchRoute(TREE, 'env=anything');
     expect(r.ok).toBe(true);
@@ -748,9 +751,265 @@ describe('matchRoute — configs Alertmanager refuses to load are errors, not ma
 
   it('valid durations, time-interval keys and RE2 octal escapes still load', () => {
     const r = matchRoute(
-      "route:\n  receiver: default\n  group_wait: 1h30m\n  repeat_interval: 0\n  routes:\n    - receiver: a\n      mute_time_intervals: [nights]\n      match_re:\n        x: 'a\\101'",
+      "route:\n  receiver: default\n  group_wait: 1h30m\n  repeat_interval: 4h\n  routes:\n    - receiver: a\n      group_wait: 0\n      mute_time_intervals: [nights]\n      match_re:\n        x: 'a\\101'",
       'x=aA',
     );
     expect(r.ok).toBe(true);
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════════════════ *
+ *  Repairs of January 2027. Expected results: amtool 0.35.1.
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+const REFUSED = 'Alertmanager would refuse to load this config: ';
+
+/** Load error behind the fixed sentence, or the receivers that were reached. */
+function outcome(config: unknown, labels = 'team=a'): string | string[] {
+  const r = matchRoute(typeof config === 'string' ? config : JSON.stringify(config), labels);
+  if (r.ok) return r.matches!.map((m) => m.receiver);
+  expect(r.matches).toBeUndefined();
+  expect(r.error!.startsWith(REFUSED), r.error).toBe(true);
+  return r.error!.slice(REFUSED.length);
+}
+
+const names = (...list: unknown[]) => list.map((name) => ({ name }));
+
+describe('B8: receivers and time intervals that do not exist', () => {
+  const receivers = names('default');
+
+  it('B8-a: an undefined receiver on a child route', () => {
+    expect(outcome({ route: { receiver: 'default', routes: [{ receiver: 'ghost' }] }, receivers })).toBe(
+      'root → route #1: undefined receiver "ghost" used in route.',
+    );
+  });
+
+  it('B8-b: an undefined receiver on the root', () => {
+    expect(outcome({ route: { receiver: 'ghost' }, receivers })).toBe(
+      'root: undefined receiver "ghost" used in route.',
+    );
+  });
+
+  it('B8-c: every fault is listed, each name once', () => {
+    expect(
+      outcome({
+        route: { receiver: 'default', routes: [{ receiver: 'ghost' }, { receiver: 'ghost' }, { receiver: 'other' }] },
+        receivers,
+      }),
+    ).toBe(
+      'root → route #1: undefined receiver "ghost" used in route. root → route #3: undefined receiver "other" used in route.',
+    );
+  });
+
+  it('B8-d: an empty receivers list', () => {
+    expect(outcome({ route: { receiver: 'default' }, receivers: [] })).toBe(
+      'root: undefined receiver "default" used in route.',
+    );
+    expect(outcome('route: {receiver: default}\nreceivers:')).toBe(
+      'root: undefined receiver "default" used in route.',
+    );
+  });
+
+  it('B8-e: names are case-sensitive', () => {
+    expect(outcome({ route: { receiver: 'Default' }, receivers })).toBe(
+      'root: undefined receiver "Default" used in route.',
+    );
+  });
+
+  it('B8-f: a number is a name, on both sides', () => {
+    expect(outcome('route: {receiver: 123}\nreceivers:\n  - name: 123')).toEqual(['123']);
+    expect(outcome('route: {receiver: 123}\nreceivers:\n  - name: "123"')).toEqual(['123']);
+  });
+
+  it('B8-g: a child without a receiver takes the one of the root', () => {
+    expect(outcome({ route: { receiver: 'default', routes: [{ match: { team: 'a' } }] }, receivers })).toEqual([
+      'default',
+    ]);
+  });
+
+  it.each(['mute_time_intervals', 'active_time_intervals'])('B8-h: an undefined interval in %s', (key) => {
+    expect(outcome({ route: { receiver: 'default', routes: [{ [key]: ['nope'] }] }, receivers })).toBe(
+      'root → route #1: undefined time interval "nope" used in route.',
+    );
+  });
+
+  it.each(['time_intervals', 'mute_time_intervals'])('B8-i: an interval defined under %s', (key) => {
+    for (const use of ['mute_time_intervals', 'active_time_intervals']) {
+      expect(
+        outcome({
+          route: { receiver: 'default', routes: [{ receiver: 'default', [use]: ['w'] }] },
+          receivers,
+          [key]: names('w'),
+        }),
+      ).toEqual(['default']);
+    }
+  });
+
+  it('B8-j: without a receivers key there is no check', () => {
+    expect(outcome({ route: { receiver: 'default', routes: [{ receiver: 'ghost', mute_time_intervals: ['nope'] }] } })).toEqual([
+      'ghost',
+    ]);
+  });
+
+  it('B8: a list of intervals alone is enough to check the intervals', () => {
+    expect(
+      outcome({
+        route: { receiver: 'x', routes: [{ receiver: 'y', mute_time_intervals: ['nope'] }] },
+        time_intervals: names('w'),
+      }),
+    ).toBe('root → route #1: undefined time interval "nope" used in route.');
+  });
+});
+
+describe('AM3: the root route needs a receiver', () => {
+  it.each([
+    ['AM3-a', 'route: {routes: [{match: {team: a}, receiver: x}]}'],
+    ['AM3-a', 'route: {receiver: , routes: [{match: {team: a}, receiver: x}]}'],
+    ['AM3-a', 'route: {receiver: "", routes: [{match: {team: a}, receiver: x}]}'],
+    ['AM3-b', 'routes: [{match: {team: a}, receiver: x}]'],
+  ])('%s: %s', (_id, config) => {
+    expect(outcome(config)).toBe('root route must specify a default receiver.');
+  });
+});
+
+/** The root goes to `def`, one child route with `matcher` goes to `a`. */
+const oneMatcher = (matcher: string) => ({
+  route: { receiver: 'def', routes: [{ receiver: 'a', matchers: [matcher] }] },
+});
+
+describe('AM1: UTF-8 label names', () => {
+  it.each([
+    ['"my.label"="x"', 'my.label=x'],
+    ['my.label="x"', 'my.label=x'],
+    ['сервис="x"', 'сервис=x'],
+    ['"a=b, c"=~"x|y"', '"a=b, c"=x'],
+    ['{"my.label"="x"}', '"my.label"="x"'],
+  ])('AM1: %s', (matcher, labels) => {
+    expect(outcome(oneMatcher(matcher), labels)).toEqual(['a']);
+    expect(outcome(oneMatcher(matcher), 'team=a')).toEqual(['def']);
+  });
+
+  it.each(['my label="x"', '"open="x"', '""="x"', 'a{b="x"'])('AM1: %s is still refused', (matcher) => {
+    expect(outcome(oneMatcher(matcher))).toMatch(/Could not parse matcher/);
+  });
+});
+
+describe('AM2: more configs that Alertmanager refuses', () => {
+  const child = (fields: Record<string, unknown>) => ({
+    route: { receiver: 'def', routes: [{ receiver: 'a', ...fields }] },
+  });
+
+  it.each([
+    [child({ group_interval: '0s' }), 'root → route #1: group_interval cannot be zero.'],
+    [child({ repeat_interval: '0h0m' }), 'root → route #1: repeat_interval cannot be zero.'],
+    [child({ group_by: ['x', 'x'] }), 'root → route #1: duplicated label "x" in group_by.'],
+    [
+      child({ group_by: ['...', 'x'] }),
+      'root → route #1: cannot have wildcard group_by (`...`) and other labels at the same time.',
+    ],
+    [{ route: { receiver: 'def', continue: true } }, 'cannot have continue in root route.'],
+    [
+      { route: { receiver: 'def', mute_time_intervals: ['w'] } },
+      'root route must not have any mute time intervals.',
+    ],
+    [
+      { route: { receiver: 'def', active_time_intervals: ['w'] }, receivers: names('def') },
+      'root route must not have any active time intervals.',
+    ],
+    [
+      { route: { receiver: 'def' }, receivers: names('def', 'def', 'def') },
+      'notification config name "def" is not unique.',
+    ],
+  ])('AM2: %j', (config, error) => {
+    expect(outcome(config)).toBe(error);
+  });
+
+  it('AM2: a regex with a missing closing ) is a load error', () => {
+    expect(outcome(oneMatcher('t=~"x("'), 't=x')).toBe(
+      'root → route #1: regex "x(" on `t` does not compile: missing closing `)`.',
+    );
+    expect(outcome(oneMatcher('t=~"x)"'), 't=x')).toMatch(/unexpected `\)`/);
+  });
+
+  it.each(['[unclosed', '([unclosed', '[[:alpha:]', 'x[^a\\]'])('AM2: the unclosed [ in %s is a load error', (regex) => {
+    const config = { route: { receiver: 'def', routes: [{ receiver: 'a', match_re: { t: regex } }] } };
+    expect(outcome(config, 't=x')).toBe(
+      `root → route #1: regex "${regex}" on \`t\` does not compile: missing closing \`]\`.`,
+    );
+  });
+
+  it.each(['group_interval', 'repeat_interval'])('AM2: a bare 0 is refused for %s, as 0s is', (key) => {
+    expect(outcome({ route: { receiver: 'def', [key]: 0 } })).toBe(`root: ${key} cannot be zero.`);
+    expect(outcome({ route: { receiver: 'def', [key]: '0' } })).toBe(`root: ${key} cannot be zero.`);
+  });
+
+  it('AM2: group_wait may be a bare 0', () => {
+    expect(outcome({ route: { receiver: 'def', group_wait: 0 } })).toEqual(['def']);
+  });
+
+  it('AM2: twenty thousand different names are checked at once', () => {
+    const many = Array.from({ length: 20000 }, (_, i) => `n${i}`);
+    const t0 = Date.now();
+    outcome({ route: { receiver: 'n0', group_by: many }, receivers: names(...many) });
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+
+  it('AM2: brackets that are only text do not count', () => {
+    for (const re of ['x\\\\(', 'x[(]', '\\\\Qx(\\\\E']) {
+      expect(outcome(oneMatcher(`t=~"${re}"`), 't=x('), re).toEqual(['a']);
+    }
+    // A leading `]` is text in RE2. JavaScript cannot read it, so there is a warning.
+    const r = matchRoute(JSON.stringify(oneMatcher('t=~"x[](]"')), 't=x(');
+    expect(r.ok).toBe(true);
+    expect(r.warnings.join(' ')).toMatch(/could not be evaluated in the browser/);
+  });
+
+  it('AM2: what Alertmanager accepts still loads', () => {
+    expect(
+      outcome({
+        route: {
+          receiver: 'def',
+          continue: false,
+          group_by: ['...'],
+          group_wait: '0s',
+          mute_time_intervals: [],
+          routes: [{ receiver: 'a', continue: true, group_by: ['x', 'y'], group_interval: '1s' }],
+        },
+        receivers: names('def', 'a'),
+      }),
+    ).toEqual(['a']);
+  });
+});
+
+describe('AM4: RE2 forms that JavaScript reads differently', () => {
+  it.each([
+    ['t=~"[[:alpha:]]+"', 't=x', true],
+    ['t=~"[[:alpha:]]+"', 't=5', false],
+    ['t=~"[[:alpha:]]+"', 't=a:', false],
+    ['t=~"[^[:digit:]_]+"', 't=ab', true],
+    ['t=~"[^[:digit:]_]+"', 't=a1', false],
+    ['t=~"[[:punct:][:space:]]"', 't=]', true],
+    ['team=~"\\\\Ax\\\\z"', 'team=x', true],
+    ['team=~"\\\\Ax\\\\z"', 'team=Axz', false],
+    ['team=~"(?m)\\\\Ax\\\\z"', 'team=x', true],
+    ['team=~"\\\\Qa.b\\\\E"', 'team=a.b', true],
+  ])('AM4: %s with %s', (matcher, labels, hit) => {
+    const r = matchRoute(JSON.stringify(oneMatcher(matcher)), labels);
+    expect(r.ok, r.error).toBe(true);
+    expect(r.warnings).toEqual([]);
+    expect(r.matches![0].receiver).toBe(hit ? 'a' : 'def');
+  });
+
+  it('AM4: a negated class cannot be shown and says so', () => {
+    const r = matchRoute(JSON.stringify(oneMatcher('t=~"[[:^alpha:]]"')), 't=5');
+    expect(r.ok).toBe(true);
+    expect(r.warnings.join(' ')).toMatch(/could not be evaluated in the browser/);
+  });
+
+  it('AM4: a dangerous repeat is still refused, quickly', () => {
+    const t0 = Date.now();
+    const r = matchRoute(JSON.stringify(oneMatcher('t=~"([[:alpha:]]+)+"')), `t=${'a'.repeat(40)}5`);
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(r.warnings.join(' ')).toMatch(/nested-quantifier guard/);
   });
 });

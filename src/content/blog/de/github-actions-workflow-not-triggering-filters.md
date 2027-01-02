@@ -2,6 +2,7 @@
 title: "Warum Ihr GitHub-Actions-Workflow nicht ausgelöst wurde"
 description: "Nicht übereinstimmender Branch-Name, die UND-Semantik von branches- und paths-Filtern, die **-Glob-Anforderung, paths-ignore bei pull_request — mit Lösung."
 pubDate: 2026-06-07
+updatedDate: 2027-01-02
 tags: ["github-actions", "ci-cd", "debugging"]
 relatedTool:
   name: "GitHub Actions Ausdrucks- & Trigger-Tester"
@@ -38,11 +39,11 @@ Warum das wichtig ist: Es gibt keine Fehlermeldung für „hier liegt keine Work
 `branches` und `tags` sind Glob-Muster, und die Glob-Regeln sind strenger als Shell-Globs. Ein einfaches `*` passt auf **ein Pfadsegment** — es stoppt bei `/`. Um über Schrägstriche hinweg zu matchen, brauchen Sie `**`.
 
 ```yaml
-# BAD — '*' does not cross '/', so 'release/1.2' never matches
+# BAD — '*' does not cross '/', so 'feature/login' never matches
 on:
   push:
     branches:
-      - 'release/*'   # matches release/1.2 ... actually this IS fine
+      - 'release/*'   # fine: matches release/1.2
       - 'feature*'    # matches 'feature' and 'featureX' but NOT 'feature/login'
 ```
 
@@ -58,7 +59,7 @@ on:
       - main
 ```
 
-Die Glob-Zeichen, die GitHub berücksichtigt: `*` (beliebige Zeichen außer `/`), `**` (beliebige Zeichen einschließlich `/`), `?` (ein Zeichen), `+` (eines oder mehrere des vorangehenden Zeichens), `[]` für Zeichenbereiche, `!` am Anfang eines Musters zur Negierung sowie `\` zum Escapen eines Sonderzeichens (sodass `\*` auf ein literales Sternchen passt). Bei der Negierung ist die Reihenfolge entscheidend — ein späteres `!pattern` schließt Refs aus, die ein früheres Muster eingeschlossen hat.
+[Die Glob-Zeichen, die GitHub berücksichtigt](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#filter-pattern-cheat-sheet): `*` (beliebige Zeichen außer `/`), `**` (beliebige Zeichen einschließlich `/`), `?` (null oder eines des vorangehenden Zeichens), `+` (eines oder mehrere des vorangehenden Zeichens), `[]` für Zeichenbereiche, `!` am Anfang eines Musters zur Negierung sowie `\` zum Escapen eines Sonderzeichens (sodass `\*` auf ein literales Sternchen passt). Bei der Negierung ist die Reihenfolge entscheidend — ein späteres `!pattern` schließt Refs aus, die ein früheres Muster eingeschlossen hat.
 
 Warum das wichtig ist: Dass `*` keinen `/` überquert, ist für einen großen Anteil der „github actions branches filter not working"-Berichte verantwortlich. Im Zweifel greifen Sie zu `**`.
 
@@ -79,7 +80,7 @@ on:
 
 Ein Push auf `main`, der nur `README.md` berührt, lässt diesen Workflow **nicht** laufen — der Branch hat gepasst, aber kein Pfad, und beides muss zutreffen. Man liest diesen Block als ODER und ist verblüfft, wenn reine Dokumentations-Commits die CI überspringen.
 
-Wenn Sie wirklich „bei main-Pushes immer, plus bei jedem Branch, wenn sich `src` ändert" wollen, sind das zwei separate Filtersätze, die `on:` nicht in einem einzigen `push`-Block ausdrücken kann — Sie teilen das auf mehrere Trigger auf oder verwenden stattdessen `if:`-Bedingungen auf Job-Ebene mit `github.ref`.
+Wenn Sie wirklich „bei main-Pushes immer, plus bei jedem Branch, wenn sich `src` ändert" wollen, sind das zwei separate Filtersätze, die `on:` nicht in einem einzigen `push`-Block ausdrücken kann — Sie teilen das auf mehrere Trigger auf oder verwenden stattdessen `if:`-Bedingungen auf Job-Ebene mit `github.ref`. Mit `${{ }}` gehört die ganze Bedingung in die Klammern, sonst ist [das `if:` immer wahr](/de/blog/github-actions-if-condition-always-true/).
 
 ```yaml
 # FIXED — be explicit that you want both conditions, or drop one
@@ -95,14 +96,17 @@ Warum das wichtig ist: Die UND-Semantik ist in einem einzigen Satz dokumentiert 
 
 ## 4. `paths` ohne begleitendes `branches` braucht trotzdem eine echte Ref
 
-Eine subtile Folgerung: Wenn Sie nach `on.push.paths` filtern und möchten, dass dies über alle Branches hinweg gilt, brauchen Sie überhaupt keinen `branches`-Block — sein Weglassen bedeutet „alle Branches". Doch sobald Sie `branches` hinzufügen, greift Regel #3. Manche fügen `branches: ['**']` hinzu, weil sie denken, es sei nötig, damit `paths` funktioniert; das ist es nicht, und es zu ergänzen, ändert nichts, weil `**` ohnehin auf jeden Branch passt. Verinnerlichen sollten Sie: Ein fehlender Filter bedeutet „matche alles", ein vorhandener Filter grenzt ein.
+Eine subtile Folgerung: Wenn Sie nach `on.push.paths` filtern und möchten, dass dies über alle Branches hinweg gilt, brauchen Sie überhaupt keinen `branches`-Block — sein Weglassen bedeutet „alle Branches". Doch sobald Sie `branches` hinzufügen, greift Regel #3. Manche fügen `branches: ['**']` hinzu, weil sie denken, es sei nötig, damit `paths` funktioniert; das ist es nicht. Für Branches ändert es nichts, weil `**` ohnehin auf jeden Branch passt, aber [es unterbindet Pushes von Tags](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushbranchestagsbranches-ignoretags-ignore). Verinnerlichen sollten Sie: Ein fehlender Filter bedeutet „matche alles", ein vorhandener Filter grenzt ein.
 
 ```yaml
-# These behave identically: paths applies to every branch
+# paths applies to every branch
 on:
   push:
     paths: ['src/**']
-# vs
+```
+
+```yaml
+# the same for branches; this one ignores tags
 on:
   push:
     branches: ['**']
@@ -122,9 +126,9 @@ on:
       - '**.md'
 ```
 
-Zwei weitere Fallstricke wohnen hier. Erstens: Pfad-Filter werden gegen den **Diff** ausgewertet, und GitHub inspiziert nur bis zu 300 geänderte Dateien (1.000 Commits) — jenseits dieser Grenze gibt die Pfad-Filterung auf, und der Workflow läuft (bzw. wird so ausgewertet, als hätte der Filter bestanden). Ein riesiger Force-Push oder ein gewaltiger Merge kann einen Workflow auslösen, den Ihr `paths-ignore` „eigentlich" hätte überspringen sollen. Zweitens: Sie können `paths` und `paths-ignore` nicht im selben Trigger mischen; entscheiden Sie sich für eines.
+Zwei weitere Fallstricke wohnen hier. Erstens: Pfad-Filter werden gegen den **Diff** ausgewertet, und [GitHub vergleicht höchstens 3.000 geänderte Dateien](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons). Kommt der einzige Treffer erst danach, läuft der Workflow **nicht**. Bei mehr als 1.000 Commits oder wenn der Diff das Zeitlimit überschreitet, läuft er immer. Zweitens: Sie können `paths` und `paths-ignore` nicht im selben Trigger mischen; entscheiden Sie sich für eines.
 
-Warum das wichtig ist: `paths-ignore` ist ein Alles-oder-nichts-Tor auf dem Diff, und die 300-Dateien-Obergrenze bedeutet, dass es bei großen Änderungen keine harte Garantie ist.
+Warum das wichtig ist: `paths-ignore` ist ein Alles-oder-nichts-Tor auf dem Diff, und diese Grenzen bedeuten, dass es bei großen Änderungen keine harte Garantie ist.
 
 ## 6. `pull_request`, Forks und `pull_request_target`
 
@@ -139,7 +143,7 @@ on:
       - 'release/**'
 ```
 
-Und ein `pull_request` aus einem Fork ist eingeschränkt: Der PR eines erstmaligen Beitragenden kann eine manuelle Freigabe erfordern, bevor irgendein Workflow läuft — was identisch aussieht zu „nicht ausgelöst". Falls Sie auf `pull_request_target` umgestiegen sind, um die Fork-Einschränkungen zu umgehen, beachten Sie: Es liest den Workflow und die Trigger aus der Version der Datei im **Base**-Branch — und trägt ein echtes Sicherheitsrisiko, das in unserem Beitrag zu [GitHub-Actions-Sicherheitsfehlkonfigurationen](/blog/github-actions-security-misconfigurations/) behandelt wird.
+Und ein `pull_request` aus einem Fork ist eingeschränkt: Der PR eines erstmaligen Beitragenden kann eine manuelle Freigabe erfordern, bevor irgendein Workflow läuft — was identisch aussieht zu „nicht ausgelöst". Falls Sie auf `pull_request_target` umgestiegen sind, um die Fork-Einschränkungen zu umgehen, beachten Sie: Es verwendet die Workflow-Datei aus dem [**Default**-Branch](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target), GitHub [blockiert es inzwischen standardmäßig in betroffenen öffentlichen Repositories](https://github.blog/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/), und es trägt ein echtes Sicherheitsrisiko, das in unserem Beitrag zu [GitHub-Actions-Sicherheitsfehlkonfigurationen](/de/blog/github-actions-security-misconfigurations/) behandelt wird.
 
 ## Ein Filter-Spickzettel zum Kopieren
 
@@ -161,7 +165,7 @@ on:
       - '**.md'
 ```
 
-Kurzreferenz für die Glob-Zeichen: `*` = beliebige Zeichen außer `/`, `**` = beliebige Zeichen einschließlich `/`, `?` = ein Zeichen, `+` = eines oder mehrere des vorangehenden Zeichens, `[a-z]` = Bereich, führendes `!` = negieren, `\` = escapen.
+Kurzreferenz für die Glob-Zeichen: `*` = beliebige Zeichen außer `/`, `**` = beliebige Zeichen einschließlich `/`, `?` = null oder eines des vorangehenden Zeichens, `+` = eines oder mehrere des vorangehenden Zeichens, `[a-z]` = Bereich, führendes `!` = negieren, `\` = escapen.
 
 ## Hören Sie auf zu raten — spielen Sie Ihr Event erneut ab
 

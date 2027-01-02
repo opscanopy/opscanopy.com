@@ -8,8 +8,11 @@
  */
 import type { EvalContext, EvaluateResult } from './types';
 import { parse } from './expr-parser';
-import { evaluateAst } from './expr-eval';
+import { evaluateAst, WOULD_RUN } from './expr-eval';
+import { callsStatusFunction, conditionRefusal, isYamlBoolean } from './condition';
+import { statusSuccess } from './functions';
 import { analyzeIfCondition, extractExpressionBody, SPAN_RE } from './if-footgun';
+import { REFUSED_TEXT } from './render';
 import { defaultContext } from './context';
 import { matchList } from './glob';
 import { render, truthy } from './values';
@@ -38,6 +41,8 @@ export function evaluateExpression(expr: string, ctx: EvalContext = defaultConte
     value: out.value,
     rendered: render(out.value),
     truthy: truthy(out.value),
+    impliedSuccess: false,
+    stepRuns: truthy(out.value),
     explanation: out.explanation,
     breakdown: out.breakdown,
     warnings: out.warnings,
@@ -46,9 +51,48 @@ export function evaluateExpression(expr: string, ctx: EvalContext = defaultConte
   };
 }
 
-/** Evaluate a full `if:` VALUE (may contain `${{ }}` + literal text). Runs the
- *  actions/runner#1173 footgun analysis in addition to evaluation. Never throws. */
+/** Evaluate a full `if:` VALUE (may contain `${{ }}` + literal text): refused by
+ *  GitHub, or evaluated with the actions/runner#1173 footgun analysis and the
+ *  success() GitHub adds by itself. Never throws. */
 export function evaluateIfCondition(raw: string, ctx: EvalContext = defaultContext()): EvaluateResult {
+  // An empty box means "nothing typed yet", not a broken condition.
+  if (raw.trim() === '') return { ...evaluateExpression('', ctx), error: undefined };
+
+  const refusal = conditionRefusal(raw);
+  if (refusal) {
+    return {
+      value: null,
+      rendered: '',
+      truthy: false,
+      impliedSuccess: false,
+      stepRuns: false,
+      breakdown: [],
+      warnings: [],
+      explanation: REFUSED_TEXT,
+      error: refusal,
+      semanticsVersion: GHA_SEMANTICS_VERSION,
+    };
+  }
+
+  const result = evaluateCondition(isYamlBoolean(raw) ? raw.trim().toLowerCase() : raw, ctx);
+  result.impliedSuccess = !callsStatusFunction(raw);
+  if (!result.impliedSuccess || statusSuccess(ctx)) return result;
+
+  result.stepRuns = false;
+  result.hint = 'To run after a failure, call a status function, such as failure() or always().';
+  result.explanation = result.explanation
+    .replace(ALWAYS_RUNS, ALWAYS_BUT_SKIPPED)
+    .replace(WOULD_RUN, 'but GitHub adds success() by itself, which is false now, so the step is skipped.');
+  return result;
+}
+
+const ALWAYS_RUNS = 'The step runs on every event.';
+const ALWAYS_BUT_SKIPPED =
+  'The condition is always true, so it filters nothing. ' +
+  'GitHub still adds success(), so the step is skipped after a failure.';
+
+/** The condition alone, without the success() GitHub may add. */
+function evaluateCondition(raw: string, ctx: EvalContext): EvaluateResult {
   const footgun = analyzeIfCondition(raw);
   const body = extractExpressionBody(raw);
 
@@ -71,6 +115,8 @@ export function evaluateIfCondition(raw: string, ctx: EvalContext = defaultConte
       value: substituted,
       rendered: substituted,
       truthy: truthy(substituted),
+      impliedSuccess: false,
+      stepRuns: truthy(substituted),
       // Field is `breakdown`, not `parts` — the playground reads
       // `result.breakdown.length` OUTSIDE its try/catch, so getting this name
       // wrong throws a TypeError and the whole result panel silently fails to
@@ -85,7 +131,7 @@ export function evaluateIfCondition(raw: string, ctx: EvalContext = defaultConte
       explanation:
         'GitHub only evaluates what is inside ${{ }} — the rest stays literal text. ' +
         `After substitution this if: becomes the string "${substituted}", which is ` +
-        'non-empty and therefore ALWAYS true. The step runs on every event.',
+        `non-empty and therefore ALWAYS true. ${ALWAYS_RUNS}`,
       semanticsVersion: GHA_SEMANTICS_VERSION,
     };
   }
@@ -98,13 +144,12 @@ export function evaluateIfCondition(raw: string, ctx: EvalContext = defaultConte
  * text outside the spans exactly as written. This reproduces the runner's
  * substitution pass for an `if:` value that is not one single expression.
  *
- * A span that fails to evaluate renders empty, matching the runner treating an
- * unresolvable context lookup as the empty string.
+ * Broken spans never get here (conditionRefusal comes first). An unresolvable
+ * context lookup renders empty, as in the runner.
  */
 function substituteSpans(raw: string, ctx: EvalContext): string {
   return raw.trim().replace(SPAN_RE, (_match, inner: string) => {
-    const res = evaluateExpression(String(inner).trim(), ctx);
-    return res.error ? '' : res.rendered;
+    return evaluateExpression(String(inner).trim(), ctx).rendered;
   });
 }
 

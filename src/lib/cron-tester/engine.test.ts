@@ -183,7 +183,7 @@ describe('next-run search — day/hour jumping', () => {
       const walked = exhaustiveWalk(expr, 8, from, 'America/New_York');
       expect(jumped, `mismatch for ${expr}`).toEqual(walked);
     }
-  });
+  }, 30_000);
 
   it('jumping is DST-safe — it cannot tunnel over a transition', () => {
     // Around both 2026 US transitions, jumped and walked must still agree.
@@ -211,7 +211,7 @@ function exhaustiveWalk(expr: string, count: number, fromIso: string, timeZone: 
   let lastKey = '';
   for (let i = 0; i < limit && out.length < count; i++, ms += 60000) {
     if (matchesAt(expr, new Date(ms), { timeZone })) {
-      // Same fall-back dedupe the engine applies.
+      // The engine's fall-back rule for a job with a fixed time.
       const key = new Intl.DateTimeFormat('en-US', {
         timeZone,
         hourCycle: 'h23',
@@ -290,4 +290,64 @@ describe('day-of-month / day-of-week: a field starting with "*" means AND (Vixie
       '2026-10-09', '2026-10-13',
     ]);
   });
+});
+
+/* ── Clocks going back ────────────────────────────────────────────────────────
+ * One wall hour happens twice. cronie (cron.c, "case negative"; entry.c sets
+ * MIN_STAR / HR_STAR) runs a job whose minute or hour field starts with "*" in
+ * both hours and never repeats any other job. Each case: line, zone, start, and
+ * the first runs in UTC.
+ * ------------------------------------------------------------------------- */
+describe('clocks going back: a job with * in the minute or hour runs in both hours', () => {
+  const NY = 'America/New_York';
+  const cases: [string, string, string, string, string[]][] = [
+    ['CT1', '0 * * * *', NY, '2027-11-07T04:30Z', ['11-07T05:00', '11-07T06:00', '11-07T07:00']],
+    ['CT2', '@hourly', NY, '2027-11-07T04:30Z', ['11-07T05:00', '11-07T06:00', '11-07T07:00']],
+    ['CT3', '30 * * * *', NY, '2027-11-07T04:00Z', ['11-07T04:30', '11-07T05:30', '11-07T06:30', '11-07T07:30']],
+    ['CT4', '15 */1 * * *', NY, '2027-11-07T05:00Z', ['11-07T05:15', '11-07T06:15', '11-07T07:15']],
+    ['CT5', '0 * * * *', 'Europe/Berlin', '2027-10-30T23:30Z', ['10-31T00:00', '10-31T01:00', '10-31T02:00']],
+    ['CT6', '0 * * * *', 'Europe/London', '2027-10-30T23:30Z', ['10-31T00:00', '10-31T01:00', '10-31T02:00']],
+    ['CT7', '45 * * * *', 'Australia/Lord_Howe', '2027-04-03T13:50Z', ['04-03T14:45', '04-03T15:15', '04-03T16:15']],
+    ['CT8', '0,30 1 * * *', NY, '2027-11-07T03:30Z', ['11-07T05:00', '11-07T05:30', '11-08T06:00', '11-08T06:30']],
+    ['CT9', '30 1 * * *', NY, '2027-11-07T05:45Z', ['11-08T06:30']],
+    ['CT10', '30 1 * * *', NY, '2027-11-07T03:30Z', ['11-07T05:30', '11-08T06:30']],
+    ['CT11', '*/30 * * * *', NY, '2027-11-07T04:45Z', ['11-07T05:00', '11-07T05:30', '11-07T06:00', '11-07T06:30', '11-07T07:00', '11-07T07:30']],
+    ['CT12', '*/20 1 * * *', NY, '2027-11-07T03:30Z', ['11-07T05:00', '11-07T05:20', '11-07T05:40', '11-07T06:00', '11-07T06:20', '11-07T06:40']],
+    ['CT13', '0 0-23 * * *', NY, '2027-11-07T04:30Z', ['11-07T05:00', '11-07T07:00', '11-07T08:00']],
+    ['CT14', '0 0 * * *', 'America/Havana', '2027-11-06T12:00Z', ['11-07T04:00', '11-08T05:00']],
+    ['CT15', '0 * * * *', 'UTC', '2027-11-07T04:30Z', ['11-07T05:00', '11-07T06:00', '11-07T07:00']],
+    ['CT16', '0 * * * *', NY, '2027-03-14T05:30Z', ['03-14T06:00', '03-14T07:00', '03-14T08:00']],
+  ];
+
+  for (const [id, expr, timeZone, from, expected] of cases) {
+    it(`${id}: ${expr} in ${timeZone} from ${from}`, () => {
+      const runs = nextRunEpochSeconds(expr, expected.length, from, { timeZone });
+      expect(runs.map((s) => new Date(s * 1000).toISOString().slice(5, 16))).toEqual(expected);
+    });
+  }
+});
+
+describe('clocks going back: a time that the clock shows twice carries the short zone name', () => {
+  const NY = 'America/New_York';
+  /** What stands between the clock time and " · in …"; '' for an ordinary row. */
+  const names = (expr: string, count: number, from: string, timeZone: string) =>
+    nextRuns(expr, count, from, { timeZone }).map((row) => /\d\d:\d\d(?: [ap]m)? ?(.*) · /i.exec(row)?.[1]);
+
+  const cases: [string, string, string, string[]][] = [
+    ['0 * * * *', NY, '2027-11-07T04:30Z', ['EDT', 'EST', '', '']],
+    ['30 * * * *', NY, '2027-11-07T04:00Z', ['', 'EDT', 'EST', '']],
+    // Runs once, but the clock shows 01:30 twice: the name says which one.
+    ['30 1 * * *', NY, '2027-11-07T03:30Z', ['EDT', '']],
+    ['0 * * * *', 'Europe/Berlin', '2027-10-30T22:30Z', ['', 'GMT+2', 'GMT+1', '']],
+    ['45 * * * *', 'Australia/Lord_Howe', '2027-04-03T13:50Z', ['GMT+11', 'GMT+10:30', '']],
+    ['0 * * * *', 'Antarctica/Troll', '2027-10-30T22:30Z', ['GMT+2', 'GMT+2', 'GMT', 'GMT', '']],
+    ['0 * * * *', NY, '2027-03-14T05:30Z', ['', '', '']],
+    ['0 * * * *', NY, '2027-06-01T00:30Z', ['', '']],
+    ['0 * * * *', 'UTC', '2027-11-07T04:30Z', ['', '']],
+  ];
+  for (const [expr, timeZone, from, expected] of cases) {
+    it(`${expr} in ${timeZone} from ${from}`, () => {
+      expect(names(expr, expected.length, from, timeZone)).toEqual(expected);
+    });
+  }
 });

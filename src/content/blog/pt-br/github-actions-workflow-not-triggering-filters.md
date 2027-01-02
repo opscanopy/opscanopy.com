@@ -2,6 +2,7 @@
 title: "Por que seu workflow do GitHub Actions não foi acionado"
 description: "Nome de branch incompatível, a semântica de AND dos filtros branches + paths, a exigência do glob ** e paths-ignore no pull_request — com as correções."
 pubDate: 2026-06-07
+updatedDate: 2027-01-02
 tags: ["github-actions", "ci-cd", "debugging"]
 relatedTool:
   name: "Testador de Expressões e Gatilhos do GitHub Actions"
@@ -38,11 +39,11 @@ Por que isso importa: não há mensagem de erro para "nenhum arquivo de workflow
 `branches` e `tags` são padrões glob, e as regras de glob são mais estritas do que os globs de shell. Um `*` simples corresponde a **um único segmento de caminho** — ele para no `/`. Para corresponder atravessando barras, você precisa de `**`.
 
 ```yaml
-# BAD — '*' does not cross '/', so 'release/1.2' never matches
+# BAD — '*' does not cross '/', so 'feature/login' never matches
 on:
   push:
     branches:
-      - 'release/*'   # matches release/1.2 ... actually this IS fine
+      - 'release/*'   # fine: matches release/1.2
       - 'feature*'    # matches 'feature' and 'featureX' but NOT 'feature/login'
 ```
 
@@ -58,7 +59,7 @@ on:
       - main
 ```
 
-Os caracteres de glob que o GitHub reconhece: `*` (qualquer caractere exceto `/`), `**` (qualquer caractere, incluindo `/`), `?` (um caractere), `+` (um ou mais do caractere anterior), intervalos de caracteres `[]`, `!` no início de um padrão para negar, e `\` para escapar um caractere especial (de modo que `\*` corresponde a um asterisco literal). A ordem importa para a negação — um `!pattern` posterior exclui refs que um padrão anterior incluiu.
+[Os caracteres de glob que o GitHub reconhece](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#filter-pattern-cheat-sheet): `*` (qualquer caractere exceto `/`), `**` (qualquer caractere, incluindo `/`), `?` (zero ou um do caractere anterior), `+` (um ou mais do caractere anterior), intervalos de caracteres `[]`, `!` no início de um padrão para negar, e `\` para escapar um caractere especial (de modo que `\*` corresponde a um asterisco literal). A ordem importa para a negação — um `!pattern` posterior exclui refs que um padrão anterior incluiu.
 
 Por que isso importa: o fato de `*` não atravessar `/` é responsável por uma enorme parcela dos relatos de "filtro de branches do github actions não está funcionando". Na dúvida, recorra a `**`.
 
@@ -79,7 +80,7 @@ on:
 
 Um push para a `main` que altera apenas o `README.md` **não** vai rodar este workflow — a branch correspondeu, mas nenhum caminho correspondeu, e ambos precisam valer. As pessoas leem este bloco como um OR e ficam perplexas quando commits que só mexem na documentação pulam o CI.
 
-Se você realmente quer "pushes na main sempre, mais qualquer branch quando `src` muda", isso são dois conjuntos de filtros separados, que o `on:` não consegue expressar em um único bloco `push` — você divide isso entre gatilhos ou usa condições `if:` em nível de job sobre `github.ref`.
+Se você realmente quer "pushes na main sempre, mais qualquer branch quando `src` muda", isso são dois conjuntos de filtros separados, que o `on:` não consegue expressar em um único bloco `push` — você divide isso entre gatilhos ou usa condições `if:` em nível de job sobre `github.ref`. Se usar `${{ }}`, coloque a condição inteira dentro das chaves; caso contrário, [o `if:` é sempre verdadeiro](/pt-br/blog/github-actions-if-condition-always-true/).
 
 ```yaml
 # FIXED — be explicit that you want both conditions, or drop one
@@ -95,14 +96,17 @@ Por que isso importa: a semântica de AND está documentada em uma única frase 
 
 ## 4. `paths` sem um `branches` acompanhante ainda precisa de uma ref real
 
-Um corolário sutil: quando você filtra `on.push.paths` e quer que ele se aplique a todas as branches, você não precisa de um bloco `branches` nenhum — omiti-lo significa "todas as branches". Mas no momento em que você adiciona `branches`, a regra nº 3 entra em ação. Às vezes as pessoas adicionam `branches: ['**']` pensando que ele é necessário para que `paths` funcione; não é, e adicioná-lo não muda nada porque `**` corresponde a toda branch de qualquer forma. O que você precisa internalizar é que um filtro ausente significa "corresponder a tudo", e um filtro presente restringe.
+Um corolário sutil: quando você filtra `on.push.paths` e quer que ele se aplique a todas as branches, você não precisa de um bloco `branches` nenhum — omiti-lo significa "todas as branches". Mas no momento em que você adiciona `branches`, a regra nº 3 entra em ação. Às vezes as pessoas adicionam `branches: ['**']` pensando que ele é necessário para que `paths` funcione; não é. Para as branches isso não muda nada, porque `**` corresponde a toda branch de qualquer forma, mas [impede que pushes de tags acionem o workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushbranchestagsbranches-ignoretags-ignore). O que você precisa internalizar é que um filtro ausente significa "corresponder a tudo", e um filtro presente restringe.
 
 ```yaml
-# These behave identically: paths applies to every branch
+# paths applies to every branch
 on:
   push:
     paths: ['src/**']
-# vs
+```
+
+```yaml
+# the same for branches; this one ignores tags
 on:
   push:
     branches: ['**']
@@ -122,9 +126,9 @@ on:
       - '**.md'
 ```
 
-Mais duas pegadinhas moram aqui. Primeira, os filtros de caminho são avaliados contra o **diff**, e o GitHub só inspeciona até 300 arquivos alterados (1.000 commits) — além desse limite, a filtragem de caminho desiste e o workflow roda (ou é avaliado como se o filtro tivesse passado). Um force-push gigante ou um merge enorme pode acionar um workflow que o seu `paths-ignore` "deveria" ter pulado. Segunda, você não pode misturar `paths` e `paths-ignore` no mesmo gatilho; escolha um.
+Mais duas pegadinhas moram aqui. Primeira, os filtros de caminho são avaliados contra o **diff**, e [o GitHub compara no máximo 3.000 arquivos alterados](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons). Se a única correspondência vier depois disso, o workflow **não** roda. Com mais de 1.000 commits, ou quando o cálculo do diff estoura o tempo limite, ele sempre roda. Segunda, você não pode misturar `paths` e `paths-ignore` no mesmo gatilho; escolha um.
 
-Por que isso importa: `paths-ignore` é um portão de tudo-ou-nada sobre o diff, e o teto de 300 arquivos significa que não é uma garantia rígida em mudanças grandes.
+Por que isso importa: `paths-ignore` é um portão de tudo-ou-nada sobre o diff, e esses limites significam que não é uma garantia rígida em mudanças grandes.
 
 ## 6. `pull_request`, forks e `pull_request_target`
 
@@ -139,7 +143,7 @@ on:
       - 'release/**'
 ```
 
-E `pull_request` vindo de um fork é restrito: o PR de um colaborador de primeira viagem pode exigir aprovação manual antes que qualquer workflow rode, o que parece idêntico a "não foi acionado". Se você mudou para `pull_request_target` para contornar as restrições de fork, observe que ele lê o workflow e os gatilhos a partir da versão do arquivo da branch **base** — e carrega um risco de segurança real, abordado no nosso post sobre [erros de segurança no GitHub Actions](/blog/github-actions-security-misconfigurations/).
+E `pull_request` vindo de um fork é restrito: o PR de um colaborador de primeira viagem pode exigir aprovação manual antes que qualquer workflow rode, o que parece idêntico a "não foi acionado". Se você mudou para `pull_request_target` para contornar as restrições de fork, observe que ele usa o arquivo de workflow da [branch **padrão**](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target), que o GitHub agora [o bloqueia por padrão em repositórios públicos afetados](https://github.blog/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/) e que ele carrega um risco de segurança real, abordado no nosso post sobre [erros de segurança no GitHub Actions](/pt-br/blog/github-actions-security-misconfigurations/).
 
 ## Uma folha de cola de filtros para copiar e colar
 
@@ -161,7 +165,7 @@ on:
       - '**.md'
 ```
 
-Referência rápida para os caracteres de glob: `*` = qualquer caractere exceto `/`, `**` = qualquer caractere, incluindo `/`, `?` = um caractere, `+` = um ou mais do caractere anterior, `[a-z]` = intervalo, `!` no início = negar, `\` = escapar.
+Referência rápida para os caracteres de glob: `*` = qualquer caractere exceto `/`, `**` = qualquer caractere, incluindo `/`, `?` = zero ou um do caractere anterior, `+` = um ou mais do caractere anterior, `[a-z]` = intervalo, `!` no início = negar, `\` = escapar.
 
 ## Pare de adivinhar — reproduza seu evento
 

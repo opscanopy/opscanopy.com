@@ -2,6 +2,7 @@
 title: "Alertmanager-Matchers, Gruppierung und Route-Vererbung"
 description: "Referenz zur Alertmanager-Route-Config: die Formen matchers, match und match_re, verankerte Regexes, die vier Gruppierungsfelder und was eine Child-Route erbt."
 pubDate: 2026-06-17
+updatedDate: 2027-01-02
 tags: ["alertmanager","observability","alerting"]
 lang: de
 translationOf: "how-alertmanager-routing-works"
@@ -41,7 +42,7 @@ route:
         team: backend
 ```
 
-Die Wurzel-Route ist besonders: Sie wird für **jeden** Alert betreten, unabhängig von ihren eigenen Matchers. Sie ist das Catch-all. Ihr `receiver` ist die Vorgabe, auf der ein Alert landet, wenn nichts Spezifischeres passt, und ihre Gruppierungsfelder sind die Basis, die alles darunter erbt. Innerhalb der Wurzel sitzt eine `routes:`-Liste — ihre Kinder. Jedes Kind kann seine eigene `routes:` haben, und so weiter nach unten. Ein Alert steigt von der Wurzel über die jeweils passenden Kinder ab, und der Receiver, auf dem er landet, ist der am Knoten, an dem der Abstieg endet.
+Die Wurzel-Route ist besonders: Sie wird für **jeden** Alert betreten und [darf keine eigenen Matchers haben](https://prometheus.io/docs/alerting/latest/configuration/#route). Sie ist das Catch-all. Ihr `receiver` ist die Vorgabe, auf der ein Alert landet, wenn nichts Spezifischeres passt, und ihre Gruppierungsfelder sind die Basis, die alles darunter erbt. Innerhalb der Wurzel sitzt eine `routes:`-Liste — ihre Kinder. Jedes Kind kann seine eigene `routes:` haben, und so weiter nach unten. Ein Alert steigt von der Wurzel über die jeweils passenden Kinder ab, und der Receiver, auf dem er landet, ist der am Knoten, an dem der Abstieg endet.
 
 Wenn du also eine `alertmanager.yml` liest, durchsuche nicht die Route-Liste nach der passenden Regel. Beginne an der Wurzel und arbeite dich nach unten. Der Alertmanager-Route-Baum ist ein Entscheidungsbaum, den du von oben nach unten, in der Tiefe zuerst, nachverfolgst.
 
@@ -68,7 +69,7 @@ routes:
       env: 'prod-.*'
 ```
 
-Die moderne `matchers:`-Form trägt ihren Operator inline. Es gibt vier davon: `=` (gleich), `!=` (ungleich), `=~` (Regex-Treffer) und `!~` (kein Regex-Treffer). Werte dürfen in Anführungszeichen stehen oder ohne. Die beiden älteren Formen sind nur Zucker über derselben Engine — `match:` ist eine Menge von `=`-Matchers, und `match_re:` ist eine Menge von `=~`-Matchers.
+Die moderne `matchers:`-Form trägt ihren Operator inline. Es gibt vier davon: `=` (gleich), `!=` (ungleich), `=~` (Regex-Treffer) und `!~` (kein Regex-Treffer). Werte dürfen in Anführungszeichen stehen oder ohne. Die beiden älteren Formen sind nur Zucker über derselben Engine — `match:` ist eine Menge von `=`-Matchers, und `match_re:` ist eine Menge von `=~`-Matchers. Alertmanager [kennzeichnet beide als veraltet](https://prometheus.io/docs/alerting/latest/configuration/#route), schreibe neue Routen also mit `matchers:`.
 
 Zwei Details bringen Leute ständig zum Stolpern:
 

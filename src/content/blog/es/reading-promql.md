@@ -2,6 +2,7 @@
 title: "Cómo leer una consulta de PromQL"
 description: "Una consulta de PromQL se lee de dentro hacia afuera, no de izquierda a derecha. Aprende las cuatro capas: selectores, rangos, funciones y agregaciones."
 pubDate: 2026-06-08
+updatedDate: 2027-01-02
 tags: ["promql", "prometheus", "observability"]
 lang: es
 translationOf: "reading-promql"
@@ -111,9 +112,10 @@ En lenguaje llano: **la latencia de petición p99 por ruta durante los últimos 
 ## Algunas trampas que conviene conocer
 
 - **Agregar antes de aplicar rate.** `rate(sum(...))` es casi siempre un error. Aplica primero el `rate` y luego `sum`: sumar contadores a través de reinicios da resultados sin sentido. La forma correcta es `sum(rate(...))`.
-- **Descartar `le`.** `histogram_quantile` necesita la etiqueta `le` intacta, así que tu cláusula `by (...)` debe incluirla.
-- **Las comparaciones filtran, no solo colorean.** `rate(...)[5m]) > 0` no devuelve booleanos: *descarta* toda serie donde la condición sea falsa. Así es como construyes expresiones de alerta.
+- **Descartar `le`.** `histogram_quantile` sobre un histograma clásico necesita la etiqueta `le` intacta, así que tu cláusula `by (...)` debe incluirla. Los histogramas nativos no tienen la etiqueta `le` ([documentación de Prometheus](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile)).
+- **Las comparaciones filtran, no solo colorean.** `rate(...[5m]) > 0` no devuelve booleanos (salvo que escribas [`> bool 0`](https://prometheus.io/docs/prometheus/latest/querying/operators/#comparison-binary-operators)): *descarta* toda serie donde la condición sea falsa. Así es como construyes expresiones de alerta.
 - **Desajuste entre instantáneo y rango.** Pasar un vector instantáneo donde una función espera un vector de rango (o viceversa) es el error de análisis más común. Si una función se queja, revisa tus corchetes.
+- **Depurar una consulta que nunca se ejecutó.** Si todos los paneles de un dashboard están vacíos y dicen `Datasource ${DS_PROMETHEUS} was not found`, el problema no es el PromQL: el JSON del dashboard todavía contiene un placeholder de exportación donde debería haber un uid de datasource. [Ese error tiene su propia guía](/es/blog/grafana-datasource-was-not-found/).
 
 ## Descifra cualquier consulta en segundos
 

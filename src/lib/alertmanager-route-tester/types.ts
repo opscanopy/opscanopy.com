@@ -61,8 +61,8 @@ export interface RouteMatch {
 /**
  * The complete result of a `matchRoute` call. Never thrown — a parse failure or
  * a structurally invalid route is surfaced via `ok: false` + `error`, and any
- * non-fatal observations (e.g. a route with no receiver anywhere up the chain)
- * via `warnings`.
+ * non-fatal observations (e.g. a regex the browser cannot evaluate) via
+ * `warnings`.
  */
 export interface MatchRouteResult {
   /** True when the config + labels parsed and at least the tree was walkable. */
@@ -71,6 +71,6 @@ export interface MatchRouteResult {
   error?: string;
   /** Every terminal receiver the alert reaches, in route-evaluation order. */
   matches?: RouteMatch[];
-  /** Non-fatal observations (missing receiver, empty labels, …). */
+  /** Non-fatal observations (empty labels, a regex not evaluated, …). */
   warnings: string[];
 }

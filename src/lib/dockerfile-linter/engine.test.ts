@@ -267,7 +267,7 @@ const CASES: Record<RuleId, { firing: string; silent: string }> = {
   },
   DF002: { firing: 'FROM ubuntu\nUSER app\n', silent: CLEAN },
   DF003: {
-    firing: 'FROM alpine:3.20\nCOPY --from=nope /a /b\nUSER app\n',
+    firing: 'FROM alpine:3.20\nCOPY --from=1 /a /b\nUSER app\n',
     silent: 'FROM alpine:3.20 AS b\nFROM alpine:3.20\nCOPY --from=b /a /b\nUSER app\n',
   },
   DF004: {
@@ -439,6 +439,7 @@ describe('DF003 — COPY --from', () => {
 
   it('hints at image syntax for a bare identifier that matches no stage', () => {
     const f = one(lint('FROM alpine:3.20\nCOPY --from=busybox /a /b\nUSER app\n'), 'DF003');
+    expect(f.severity).toBe('warning');
     expect(f.title).toBe('COPY --from=busybox names no stage in this file.');
     expect(f.remediation).toContain('`busybox:latest`');
   });
@@ -1211,5 +1212,88 @@ describe('never throws', () => {
     for (const f of r.findings) {
       if (f.line !== undefined) expect(f.line).toBeLessThanOrEqual(total);
     }
+  });
+});
+
+describe('DL1: COPY --from with a name that is no stage', () => {
+  const df003 = (...lines: string[]) => lint(lines.join('\n') + '\n').findings.filter((f) => f.id === 'DF003');
+
+  it('DL1-1 warns that Docker reads the name as an image', () => {
+    expect(df003('FROM alpine:3.20', 'COPY --from=nginx /a /b', 'USER 1000')).toMatchObject([
+      {
+        severity: 'warning',
+        line: 2,
+        title: 'COPY --from=nginx names no stage in this file.',
+        detail: '“nginx” matches no `AS` name, so Docker reads it as the image `nginx:latest` and pulls it.',
+        remediation:
+          'If you mean the image, write it with a tag, for example `nginx:latest`. If you mean a stage, give that stage the name with `AS`.',
+      },
+    ]);
+  });
+
+  it('DL1-2 lists the stage names for a misspelt one', () => {
+    expect(df003('FROM alpine:3.20 AS base', 'FROM alpine:3.20', 'COPY --from=bsae /a /b', 'USER 1000')).toMatchObject([
+      {
+        severity: 'warning',
+        line: 3,
+        remediation:
+          'If you mean the image, write it with a tag, for example `bsae:latest`. If you mean a stage, the names in this file are: `base`.',
+      },
+    ]);
+  });
+
+  it.each(['$V', '${V}'])('DL1-3 refuses the variable %s', (value) => {
+    expect(df003('ARG V=nginx', 'FROM alpine:3.20', `COPY --from=${value} /a /b`, 'USER 1000')).toMatchObject([
+      {
+        severity: 'error',
+        line: 3,
+        title: `COPY --from=${value} uses a variable, and Docker does not fill it in here.`,
+        remediation: `Add a stage with \`FROM ${value} AS source\` and copy with \`--from=source\`.`,
+      },
+    ]);
+  });
+
+  it('DL1-4 keeps the error for a name that cannot be an image', () => {
+    expect(df003('FROM alpine:3.20', 'COPY --from=Nginx /a /b', 'USER 1000')).toMatchObject([
+      {
+        severity: 'error',
+        line: 2,
+        title: 'COPY --from=Nginx names no stage in this file.',
+        detail: '“Nginx” matches no stage, and it is not a valid image name either.',
+      },
+    ]);
+  });
+
+  it('DL1-5 and DL1-6 keep the error for an index and the silence for a tagged image', () => {
+    const [f] = df003('FROM alpine:3.20', 'COPY --from=2 /a /b', 'USER 1000');
+    expect(f).toMatchObject({ severity: 'error', line: 2 });
+    expect(f.detail).not.toContain('invalid from flag value');
+    expect(df003('FROM alpine:3.20', 'COPY --from=nginx:1.27 /a /b', 'USER 1000')).toEqual([]);
+  });
+});
+
+describe('apk options are read in linear time', () => {
+  // The old patterns read an option as "-" or "--" plus anything, so a word such
+  // as "--x" could be split in two ways, and a crafted line of about 170
+  // characters kept the tab busy for minutes.
+  it('a long run of option-like words does not slow the apk rules down', () => {
+    const line = 'RUN apk ' + '-! -'.repeat(28) + 'x';
+    const start = performance.now();
+    const r = lint('FROM alpine:3.20\n' + line + '\nUSER app\n');
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(r.ok).toBe(true);
+    expect(ids(r)).not.toContain('DF007');
+    expect(ids(r)).not.toContain('DF008');
+  });
+
+  it.each([
+    ['RUN apk --no-cache update', ['DF007']],
+    ['RUN apk -U --quiet update', ['DF007']],
+    ['RUN apk -q add curl', ['DF008']],
+    ['RUN apk --no-cache -q add curl', []],
+    ['RUN apk update && apk -q add --no-cache curl', []],
+  ])('%s', (line, expected) => {
+    const found = ids(lint('FROM alpine:3.20\n' + line + '\nUSER app\n'));
+    expect(found.filter((id) => id === 'DF007' || id === 'DF008')).toEqual(expected);
   });
 });

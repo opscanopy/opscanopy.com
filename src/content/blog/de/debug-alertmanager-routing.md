@@ -2,6 +2,7 @@
 title: "Warum erreicht mein Alert nicht den richtigen Receiver?"
 description: "Alerts landen beim falschen Receiver oder bei gar keinem? Debugge das Alertmanager-Routing — first-match-wins, fehlendes continue, Matcher-Regex und Catch-all."
 pubDate: 2026-06-18
+updatedDate: 2027-01-02
 tags: ["alertmanager","observability","alerting"]
 lang: de
 translationOf: "debug-alertmanager-routing"
@@ -97,7 +98,7 @@ matchers:
 
 **Ein fehlendes Label ist der leere String.** Alertmanager behandelt ein auf dem Alert nicht vorhandenes Label als `""`, also matcht `team=""` einen Alert *ohne* `team`-Label, und `team!=""` verlangt, dass es vorhanden und nicht leer ist. Wenn du `match: { team: frontend }` schreibst, der Alert aber nie ein `team`-Label setzt, vergleicht der Matcher `frontend` mit `""`, schlägt fehl, und die Route wird übersprungen — du fällst durch.
 
-**Operatoren und Quoting in `matchers:`-Strings.** Die moderne `matchers:`-Form nimmt Strings wie `foo="bar"`, `foo=~"re"`, `foo!="x"` und `foo!~"re"`; der Wert kann gequotet oder ungequotet sein. Die zweistelligen Operatoren (`=~`, `!~`, `!=`) werden vor dem einzelnen `=` gematcht, sodass `severity!="info"` als Ungleichheit geparst wird. Mach das Quoting falsch — lass etwa ein Anführungszeichen offen — und der Matcher ist ungültig; ein ungültiger Matcher kann nicht halten, also wird die Route übersprungen.
+**Operatoren und Quoting in `matchers:`-Strings.** Die moderne `matchers:`-Form nimmt Strings wie `foo="bar"`, `foo=~"re"`, `foo!="x"` und `foo!~"re"`; der Wert kann gequotet oder ungequotet sein. Die zweistelligen Operatoren (`=~`, `!~`, `!=`) werden vor dem einzelnen `=` gematcht, sodass `severity!="info"` als Ungleichheit geparst wird. Ist das Quoting falsch, etwa weil ein Anführungszeichen offen bleibt, [lehnt Alertmanager die ganze Datei ab](https://github.com/prometheus/alertmanager/blob/main/pkg/labels/parse.go). [`amtool check-config`](https://prometheus.io/docs/alerting/latest/configuration/) zeigt den Fehler, bevor du neu lädst.
 
 Hier ist eine Matcher-Route, die eine Regex mit einer Ungleichheit kombiniert:
 
@@ -134,7 +135,7 @@ routes:
     match: { service: database }
 ```
 
-`severity=~".*"` matcht jeden Alert, der ein `severity`-Label hat (verankert, aber `.*` deckt den ganzen Wert ab). Es ist das erste Sibling, also stoppt der Scan dort — `db-pager` ist toter Code. Das Datenbank-Team wird nie gepaged.
+`severity=~".*"` matcht **jeden** Alert, auch einen ohne `severity`-Label, denn [ein fehlendes Label zählt als leerer String](https://prometheus.io/docs/alerting/latest/configuration/#inhibit_rule). Es ist das erste Sibling, also stoppt der Scan dort — `db-pager` ist toter Code. Das Datenbank-Team wird nie gepaged.
 
 Es gibt zwei korrekte Arten, über ein Catch-all nachzudenken. Entweder stellst du deine spezifischen Routes nach vorne und die breite zuletzt:
 
@@ -258,7 +259,7 @@ Wenn du die Regeln statt der Fehlerbehebung suchst — die drei Matcher-Formen, 
 
 ## Finde jetzt den matchenden Receiver: ein Alertmanager-Route-Debugger im Browser
 
-Wenn der Baum mehr als ein paar Knoten hat, lauf ihn mit dem [Alertmanager Route Tester](/alertmanager-route-tester/) durch statt im Kopf. Füge deinen Routing-Baum ein — einen nackten `route:`-Block oder eine vollständige `alertmanager.yml`, von der nur der `route`-Block gelesen wird — und die Labels des Beispiel-Alerts, ein `key=value` pro Zeile. Er reproduziert die Semantik exakt: first-match-wins, `continue: true`-Fan-out, verankerte Regexes, fehlendes-Label-als-leerer-String und Grouping-Vererbung.
+Wenn der Baum mehr als ein paar Knoten hat, lauf ihn mit dem [Alertmanager Route Tester](/alertmanager-route-tester/) durch statt im Kopf. Füge deinen Routing-Baum ein — einen nackten `route:`-Block oder eine vollständige `alertmanager.yml`: der Tester läuft ihren `route`-Block durch und prüft, ob es die darin genannten Receiver und Zeitintervalle gibt — und die Labels des Beispiel-Alerts, ein `key=value` pro Zeile. Er folgt denselben Regeln: first-match-wins, `continue: true`-Fan-out, verankerte Regexes, fehlendes-Label-als-leerer-String und Grouping-Vererbung. Mute-Zeiten wendet er nicht an, deshalb zeigt er auch eine Route, die gerade stummgeschaltet ist.
 
 Zurück bekommst du jeden Receiver, den der Alert erreicht, in Auswertungsreihenfolge, jeweils mit seinem Route-Pfad als Breadcrumb von der Wurzel hinab zum gematchten Knoten, einem Tag für jeden Match, der nur über `continue` erreicht wurde, und dem effektiven `group_by` nach Vererbung. Es ist ein Trockenlauf des Dispatchs — es wird keine Benachrichtigung versendet, nichts wird hochgeladen, und alles läuft in deinem Browser, sodass du gefahrlos interne Receiver-Namen und private Team-Labels einfügen kannst.
 

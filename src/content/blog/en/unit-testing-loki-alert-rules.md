@@ -2,6 +2,7 @@
 title: "Unit Testing Loki Alert Rules: the gap promtool leaves"
 description: "Prometheus has promtool test rules. Loki has nothing equivalent. Why testing LogQL alert rules matters, what a Loki rule unit test looks like, and how to do it."
 pubDate: 2026-04-15
+updatedDate: 2027-01-02
 tags: ["loki", "observability", "testing"]
 relatedTool:
   name: "AlertLint"
@@ -45,23 +46,19 @@ tests:
   - name: panic in api logs fires PanicDetected
     # Synthetic log streams replayed through the LogQL engine.
     input_streams:
-      - labels: '{app="api", env="prod"}'
-        entries:
-          - { ts: "2026-06-08T10:00:30Z", line: "level=info msg=ok" }
-          - { ts: "2026-06-08T10:01:10Z", line: "level=error msg=panic: nil map" }
-          - { ts: "2026-06-08T10:02:40Z", line: "level=error msg=panic: nil map" }
-
-    # Evaluate the rule group at this instant.
-    eval_time: 2026-06-08T10:05:00Z
+      - stream: { app: api, env: prod }
+        logs:
+          - "30s    level=info msg=ok"
+          - "1m10s  level=error msg=panic: nil map"
+          - "2m40s  level=error msg=panic: nil map"
 
     alert_rule_test:
-      - alertname: PanicDetected
+      # Evaluate the rule group at this point, counted from zero.
+      - eval_time: 5m
+        alertname: PanicDetected
         # What we expect the ruler to emit at eval_time.
         exp_alerts:
-          - exp_labels:
-              app: api
-              env: prod
-              severity: critical
+          - exp_labels: { app: api, env: prod, severity: critical }
             exp_annotations:
               summary: "Panic detected in api"
 ```
@@ -82,13 +79,13 @@ groups:
           summary: "Panic detected in {{ $labels.app }}"
 ```
 
-Read together, the test says: given two panic lines in the five-minute window before `10:05`, the `count_over_time(...) > 1` expression should be true, and the ruler should emit a `PanicDetected` alert carrying `severity=critical` and the `app`/`env` labels from the stream. Flip the input to a single panic line, or move one entry outside the `[5m]` window, and `exp_alerts` becomes empty — the test now guards both the firing and the not-firing case.
+Read together, the test says: given two panic lines in the five minutes before `5m`, the `count_over_time(...) > 1` expression should be true, and the ruler should emit a `PanicDetected` alert carrying `severity=critical` and the `app`/`env` labels from the stream. Flip the input to a single panic line, or move one entry outside the `[5m]` window, and the alert no longer fires, so this test fails with “Expected 1 alert(s), but 0 fired.” Write that case as a second test with `exp_alerts: []` and you guard both the firing and the not-firing case.
 
 This is the shape every team that has asked for it on the Loki tracker keeps describing — see the long-running requests in Loki issues [#7655](https://github.com/grafana/loki/issues/7655) and [#16659](https://github.com/grafana/loki/issues/16659), where the community has repeatedly pointed out that a promtool-style unit test for LogQL rules simply doesn’t exist yet.
 
 ## Closing the gap today
 
-You don’t have to wait for upstream to ship this. **AlertLint** runs exactly this test loop in your browser: paste your Loki alerting and recording rules, define `input_streams`, declare your `exp_alerts`, and assert pass or fail before the rule ever reaches the ruler. Everything evaluates client-side — your rules and logs never leave the device — so you can wire it into review without touching infrastructure or sending data anywhere.
+You don’t have to wait for upstream to ship this. **AlertLint** runs this loop in your browser for the common case: stream selectors, line filters, `count_over_time` or `rate`, `sum by`, and a threshold. Parsers such as `| logfmt` and ratios are not supported yet, and it says so. Paste your Loki alerting and recording rules, define `input_streams`, declare your `exp_alerts`, and assert pass or fail before the rule ever reaches the ruler. Everything evaluates client-side — your rules and logs never leave the device — so you can wire it into review without touching infrastructure or sending data anywhere.
 
 If you’ve ever shipped a Loki alert and hoped it worked, this is the missing step.
 

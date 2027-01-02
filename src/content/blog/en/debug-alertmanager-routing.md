@@ -2,6 +2,7 @@
 title: "Why isn't my alert reaching the right receiver?"
 description: "Alerts going to the wrong receiver, or none at all? Debug Alertmanager routing — first-match-wins, missing continue, matcher regex and catch-all defaults."
 pubDate: 2026-06-18
+updatedDate: 2027-01-02
 tags: ["alertmanager","observability","alerting"]
 relatedTool:
   name: "Alertmanager Route Tester"
@@ -95,7 +96,7 @@ matchers:
 
 **A missing label is the empty string.** Alertmanager treats a label absent on the alert as `""`, so `team=""` matches an alert with *no* `team` label and `team!=""` requires it to be present and non-empty. If you write `match: { team: frontend }` but the alert never sets a `team` label, the matcher compares `frontend` against `""`, fails, and the route is skipped — you fall through.
 
-**Operators and quoting in `matchers:` strings.** The modern `matchers:` form takes strings like `foo="bar"`, `foo=~"re"`, `foo!="x"`, and `foo!~"re"`; the value can be quoted or bare. The two-character operators (`=~`, `!~`, `!=`) are matched before the single `=`, so `severity!="info"` parses as a not-equal. Get the quoting wrong — leave a quote open, say — and the matcher is invalid; an invalid matcher cannot hold, so the route is skipped.
+**Operators and quoting in `matchers:` strings.** The modern `matchers:` form takes strings like `foo="bar"`, `foo=~"re"`, `foo!="x"`, and `foo!~"re"`; the value can be quoted or bare. The two-character operators (`=~`, `!~`, `!=`) are matched before the single `=`, so `severity!="info"` parses as a not-equal. Get the quoting wrong, such as an open quote, and [Alertmanager refuses the whole file](https://github.com/prometheus/alertmanager/blob/main/pkg/labels/parse.go). [`amtool check-config`](https://prometheus.io/docs/alerting/latest/configuration/) shows the error before you reload.
 
 Here is a matcher route that combines a regex with an inequality:
 
@@ -132,7 +133,7 @@ routes:
     match: { service: database }
 ```
 
-`severity=~".*"` matches any alert that has a `severity` label (anchored, but `.*` covers the whole value). It is the first sibling, so the scan stops there — `db-pager` is dead code. The database team never pages.
+`severity=~".*"` matches **every** alert, even one without a `severity` label, because [a missing label counts as an empty string](https://prometheus.io/docs/alerting/latest/configuration/#inhibit_rule). It is the first sibling, so the scan stops there — `db-pager` is dead code. The database team never pages.
 
 There are two correct ways to think about a catch-all. Either put your specific routes first and the broad one last:
 
@@ -230,7 +231,7 @@ route:
 
 The leaf you are reading is not necessarily the grouping that applies. Always resolve the *effective* `group_by` — the value inherited from the nearest ancestor that set it — before you conclude an alert is missing.
 
-## Test Alertmanager routing without amtool: walk the tree against the alerts labels
+## Test Alertmanager routing without amtool: walk the tree against the alert's labels
 
 You do not need `amtool config routes test`, and you do not need to reload a live Alertmanager to do route debugging. The routing walk is deterministic, so you can do it by hand. Take the exact labels off the firing alert and walk the tree top-down:
 
@@ -256,7 +257,7 @@ If you want the rules rather than the fix — the three matcher forms, the four 
 
 ## Find the matching receiver now: an Alertmanager route debugger in the browser
 
-When the tree is more than a few nodes, walk it with the [Alertmanager Route Tester](/alertmanager-route-tester/) instead of in your head. Paste your route tree — a bare `route:` block or a full `alertmanager.yml`, of which only the `route` block is read — and the sample alert's labels, one `key=value` per line. It reproduces the semantics exactly: first-match-wins, `continue: true` fan-out, anchored regexes, missing-label-as-empty-string, and grouping inheritance.
+When the tree is more than a few nodes, walk it with the [Alertmanager Route Tester](/alertmanager-route-tester/) instead of in your head. Paste your route tree — a bare `route:` block or a full `alertmanager.yml`: the tester walks its `route` block and checks that the receivers and time intervals it names exist — and the sample alert's labels, one `key=value` per line. It follows the same rules: first-match-wins, `continue: true` fan-out, anchored regexes, missing-label-as-empty-string, and grouping inheritance. It does not apply mute times, so it also shows a route that is muted right now.
 
 What you get back is every receiver the alert reaches, in evaluation order, each with its route-path breadcrumb from the root down to the matched node, a tag on any match reached only via `continue`, and the effective `group_by` after inheritance. It is a dry run of dispatch — no notification is sent, nothing is uploaded, and it all runs in your browser, so you can safely paste internal receiver names and private team labels.
 

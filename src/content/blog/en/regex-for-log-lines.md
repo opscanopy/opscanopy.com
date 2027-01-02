@@ -2,6 +2,7 @@
 title: "Writing robust regular expressions for log lines"
 description: "Building regexes that parse log lines reliably — anchoring, capture groups, escaping, greediness, and the failure modes that bite you in production."
 pubDate: 2026-05-27
+updatedDate: 2027-01-02
 tags: ["regex", "logs", "parsing"]
 relatedTool:
   name: "Regex Log Tester"
@@ -91,6 +92,8 @@ Named groups (`(?<status>…)`) read far better than `\1`, `\2` six months later
 ```
 (?im)^(?<ts>\S+)\s+(?<level>error|warn|info|debug)\b
 ```
+
+JavaScript does not accept `(?im)` at the start. In JavaScript and in our tester, leave it out and switch on the `i` and `m` [flags](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_expressions#advanced_searching_with_flags).
 
 ## Test against the lines that break things
 

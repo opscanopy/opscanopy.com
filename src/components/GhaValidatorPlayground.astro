@@ -351,7 +351,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     word-break: break-word;
     text-wrap: pretty;
   }
-  :global(.gha-fix code) {
+  :global(.gha-row code) {
     font-family: var(--font-mono);
     font-size: 12px;
     background: var(--color-canvas-soft-2);
@@ -565,7 +565,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
   .gha-results :global(.gha-fix__label) {
     color: var(--color-inverse-mute);
   }
-  .gha-results :global(.gha-fix code) {
+  .gha-results :global(.gha-row code) {
     background: #ffffff14;
     color: var(--color-inverse-fg);
   }
@@ -573,13 +573,13 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
 <script>
   import type { EditorView } from '@codemirror/view';
-  import { base64UrlEncode, base64UrlDecode } from '../lib/codec';
   import { getRestoredLastInput, recordToolLastInput, wireSnapshotUI } from '../lib/tool-state/wire';
   import { wireCopyButtons } from '../lib/playground-kit/copy';
   import { syncChipsByIndex, CHIP_SELECTOR } from '../lib/playground-kit/chips';
   // The HTML builders are shared with the frontmatter's build-time seed —
   // one implementation, so the no-JS markup and the live markup never drift.
   import { resultsHtml, resultSummary, errorHtml, LOADING_HTML } from '../lib/gha-validator/render';
+  import { decodeShare, dropShare, encodeShare } from '../lib/gha-validator/share';
   import { loadMessages } from '../lib/gha-validator/messages/load';
   import type { Messages } from '../lib/gha-validator/messages/en';
   import type { ValidateResult } from '../lib/gha-validator/types';
@@ -596,7 +596,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
   type Example = { id: string; label: string; yaml: string };
 
   const ROOT_SEL = '.gha';
-  const SHARE_KEY = 'gha';
 
   /** Boot every (so far un-hydrated) playground instance on the page. */
   function boot(): void {
@@ -664,27 +663,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     const { text, tone } = resultSummary(result);
     setSummary(summary, text, tone === 'error');
     container.innerHTML = resultsHtml(result, messages);
-  }
-
-  /* ---- Share-state codec (self-contained; no engine dependency) ------------- */
-
-  function encodeShare(yamlText: string): string {
-    return `#${SHARE_KEY}=${base64UrlEncode(yamlText)}`;
-  }
-
-  function decodeShare(): string | null {
-    const hash = window.location.hash.replace(/^#/, '');
-    if (!hash) return null;
-    const param = hash
-      .split('&')
-      .map((p) => p.split('='))
-      .find(([k]) => k === SHARE_KEY);
-    if (!param || !param[1]) return null;
-    try {
-      return base64UrlDecode(param[1]);
-    } catch {
-      return null;
-    }
   }
 
   /* ---- Instance init -------------------------------------------------------- */
@@ -810,7 +788,10 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
             // Live eval: re-validate ~180ms after the document settles so the
             // results panel can never silently describe stale YAML.
             EditorView.updateListener.of((u) => {
-              if (u.docChanged) scheduleLive();
+              if (u.docChanged) {
+                dropShare(window.location, window.history);
+                scheduleLive();
+              }
             }),
           ],
         });
@@ -835,7 +816,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     let seedYaml = seedExample.yaml;
     let fromShare = false;
     let fromRestored = false;
-    const shared = decodeShare();
+    const shared = decodeShare(window.location.hash);
     const restored = getRestoredLastInput('github-actions-validator');
     if (shared) {
       seedYaml = shared;
@@ -907,7 +888,8 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       copyBtn.dataset.copy = view.state.doc.toString();
     });
 
-    /** Copy link appears once a result exists, carrying the current YAML. */
+    /** Copy link appears once a result exists, carrying the current YAML. It is
+     *  the only way a workflow gets into a link; the address bar is never written. */
     function setShare(doc: string | null): void {
       if (!shareBtn) return;
       shareBtn.hidden = doc === null;
@@ -916,12 +898,12 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
     // Run — non-blocking; show loading, yield a frame, then render.
     // `live: true` marks a debounced keystroke-driven run: no spinner, no
-    // loading flash and no history write (Safari rate-limits replaceState), so
-    // typing stays smooth while the panel still tracks the editor.
+    // loading flash, so typing stays smooth while the panel still tracks the
+    // editor.
     // `seed: true` marks the one boot-time run over the server-rendered seed:
     // it re-validates so client state is consistent, but the seed is NOT user
-    // input — no spinner over the already-painted panel, no hash write and no
-    // last-input record.
+    // input — no spinner over the already-painted panel and no last-input
+    // record.
     type RunOpts = { live?: boolean; showErrors?: boolean; seed?: boolean };
     let running = false;
     let rerun: RunOpts | null = null;
@@ -989,14 +971,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         } else {
           renderResults(resultsBox!, summaryEl!, result, messages);
           setShare(failed ? null : doc);
-          if (!live && !seeded) {
-            // Persist current state into the URL hash without a history entry.
-            try {
-              window.history.replaceState(null, '', encodeShare(doc));
-            } catch {
-              /* non-fatal: sharing just won't update */
-            }
-          }
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unexpected error while validating.';

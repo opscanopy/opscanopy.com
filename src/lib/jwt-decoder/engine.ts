@@ -172,7 +172,8 @@ function freshnessOf(payload: Record<string, unknown>, nowMs: number): Freshness
   if (exp === null && nbf === null) {
     return { state: 'none', detail: 'No exp or nbf claims — this token carries no time bounds.' };
   }
-  if (exp !== null && exp * 1000 < nowMs) {
+  // RFC 7519 §4.1.4: not accepted "on or after" exp.
+  if (exp !== null && exp * 1000 <= nowMs) {
     return {
       state: 'expired',
       detail: `Expired ${relative(exp * 1000, nowMs)} (exp ${utcFromEpoch(exp) ?? exp})`,
@@ -233,13 +234,12 @@ function buildClaims(payload: Record<string, unknown>, nowMs: number): ClaimRow[
     let tone: ClaimTone = 'ok';
     let suffix = '';
     if (Number.isFinite(n)) {
-      // Relative phrasing reads faster than the UTC instant (REQ-4);
-      // the strict < keeps exp === now on the not-expired side.
+      // Relative phrasing reads faster than the UTC instant (REQ-4).
       suffix =
-        n * 1000 < nowMs
+        n * 1000 <= nowMs
           ? ` (expired ${relative(n * 1000, nowMs)})`
           : ` (expires ${relative(n * 1000, nowMs)})`;
-      if (n * 1000 < nowMs) tone = 'error';
+      if (n * 1000 <= nowMs) tone = 'error';
     }
     rows.push({
       label: 'Expires (exp)',
@@ -295,6 +295,17 @@ function buildClaims(payload: Record<string, unknown>, nowMs: number): ClaimRow[
 /** Trim, and drop a pasted `Authorization: Bearer ` / `Bearer ` prefix. */
 export function stripBearer(token: string | undefined): string {
   return (token ?? '').trim().replace(/^(?:authorization\s*:\s*)?bearer\s+/i, '');
+}
+
+/**
+ * Whether the text in the secret field still belongs to `token`. `filledFor`
+ * is the token the page filled the secret in for (an example, say), or null
+ * once the visitor typed or changed the secret, which is then theirs to keep.
+ * A secret left over from another token would report "Signature invalid" to
+ * someone who never gave a key.
+ */
+export function secretStillFits(token: string, filledFor: string | null): boolean {
+  return filledFor === null || stripBearer(token) === filledFor;
 }
 
 /**

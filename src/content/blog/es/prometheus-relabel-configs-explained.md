@@ -2,6 +2,7 @@
 title: "Actions de relabeling de Prometheus: keep, labelmap, hashmod"
 description: "Referencia de las 11 actions de relabeling de Prometheus —replace, keep, drop, labelmap, labeldrop, hashmod, keepequal, lowercase— cada una con un ejemplo."
 pubDate: 2026-06-13
+updatedDate: 2027-01-02
 tags: ["prometheus","observability","relabeling"]
 lang: es
 translationOf: "prometheus-relabel-configs-explained"
@@ -91,7 +92,7 @@ Une las etiquetas de origen, compara la regex, expande `$1`/`${1}` en `replaceme
 `__address__="10.0.0.5:8080"` se convierte en una nueva etiqueta `ip="10.0.0.5"`. Si la regex no coincide, el conjunto de etiquetas se deja sin cambios. Hay un detalle peligroso que conviene memorizar: **si el replacement expandido es la cadena vacía, `replace` borra el target label** en lugar de dejarlo en blanco.
 
 ```yaml
-# When tmp_instance is empty, this DELETES the instance label.
+# When tmp_instance is empty, (.+) does not match and instance stays.
 - source_labels: [tmp_instance]
   regex: "(.+)"
   target_label: instance
@@ -248,7 +249,7 @@ El patrón de sharding horizontal de dos reglas: hashear hacia una etiqueta temp
   regex: "0"
 ```
 
-Ejecuta esto contra cuatro direcciones de ejemplo en el tester y verás exactamente cuáles dos o tres caen en el shard `0` y sobreviven; las demás se descartan, marcadas con la regla y la action responsables.
+Ejecuta esto contra cuatro direcciones de ejemplo en el tester y verás exactamente cuáles caen en el shard `0` y sobreviven; las demás se descartan, marcadas con la regla y la action responsables.
 
 ### Mapear etiquetas de SD con labelmap y luego reescribir la dirección
 

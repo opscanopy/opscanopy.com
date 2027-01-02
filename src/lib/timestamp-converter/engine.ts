@@ -21,6 +21,37 @@ const ERR_PARSE =
   'milliseconds, microseconds or nanoseconds (digits only, a decimal fraction is fine), ISO 8601, ' +
   'or RFC 2822. Remove any unit suffix such as "s" or "ms".';
 
+const ERR_YEAR =
+  'That date has no year, so it does not name one moment. Add the year, for example Jul 1 2024 09:00:00.';
+
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*';
+/** `2024-07`, `7/1/2024`, `2024 07 01`, `+012024-`, `2024T`: a date in numbers. */
+const NUMBER_DATE =
+  /\d{4}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|^\d{1,4}\s+\d{1,2}\s+\d{1,4}|^[+-]\d{6}-|^\d{4}T/;
+/** syslog's `Jul  1 09:00:00`, unless a year follows, as in the output of `date`. */
+const SYSLOG_DATE = new RegExp(
+  `^(?:[a-z]{2,9},?\\s+)?${MONTH}\\s+\\d{1,2}\\s+\\d{1,2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?` +
+    '(?![\\d:.])(?!\\s+(?:(?:[a-z]{1,5}|[+-]\\d{4})\\s+)?\\d{4}(?!\\d))',
+  'i',
+);
+
+/**
+ * `Date.parse` fills what is missing: V8 reads "Jul 1 09:00:00" as the year 2001
+ * and "hello 5" as May 2001. Refuse a text that does not hold a whole date.
+ */
+function missingPart(s: string): string | null {
+  if (SYSLOG_DATE.test(s) || /^\d{1,2}[-/]\d{1,2}$/.test(s)) return ERR_YEAR;
+  if (NUMBER_DATE.test(s)) return null;
+  if (!new RegExp(`(?:^|[^a-z])${MONTH}`, 'i').test(s)) return ERR_PARSE;
+  // `Jul 2024` or `1 Jul 24`: the numbers outside the time and the zone hold the year.
+  const numbers =
+    s
+      .replace(/\d{1,2}(?::\d{2})+(?:\.\d+)?|\d{1,2}\s*[ap]m\b/i, ' ')
+      .replace(/(?:GMT|UTC|\s)[+-]\d{4}(?!\d)/i, ' ')
+      .match(/\d+/g) ?? [];
+  return numbers.length >= 2 || numbers[0]?.length === 4 ? null : ERR_YEAR;
+}
+
 /** Detected input forms, surfaced to the user. */
 type Detected =
   | 'epoch seconds'
@@ -84,6 +115,8 @@ export function convert(input: string, nowMs?: number): TimeResult {
     }
   } else {
     // Anything else: let the platform parse it (ISO 8601, RFC 2822, etc.).
+    const missing = missingPart(s);
+    if (missing !== null) return bad(missing);
     const parsed = Date.parse(s);
     if (Number.isNaN(parsed)) return bad(ERR_PARSE);
     // V8 rolls an impossible day (Feb 30) into the next month; refuse it instead.

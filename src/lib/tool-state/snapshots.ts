@@ -21,6 +21,11 @@ export interface Snapshot {
   at: string;
 }
 
+/** True when `value` is over the size limit, so `addSnapshot` would not keep it. */
+export function isSnapshotTooLarge(value: string): boolean {
+  return byteLength(value) > MAX_SNAPSHOT_BYTES;
+}
+
 export interface SnapshotStore {
   v: 1;
   snapshots: Snapshot[];
@@ -85,7 +90,7 @@ export function addSnapshot(
   atIso: string,
 ): SnapshotStore {
   if (!isSlug(slug)) return store;
-  if (byteLength(value) > MAX_SNAPSHOT_BYTES) return store;
+  if (isSnapshotTooLarge(value)) return store;
 
   const next = [{ slug, value, at: atIso }, ...store.snapshots];
   if (next.length <= MAX_SNAPSHOTS) return { v: 1, snapshots: next };

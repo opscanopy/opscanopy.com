@@ -1,7 +1,8 @@
 ---
 title: "OOMKilled and exit code 137: why Kubernetes killed your pod"
-description: "Exit code 137 means the kernel killed your container for exceeding its memory limit. How to confirm it, and why raising the limit is usually the wrong fix."
+description: "Exit code 137 usually means the kernel killed your container for exceeding its memory limit. How to confirm it, and why a higher limit is often the wrong fix."
 pubDate: 2026-08-22
+updatedDate: 2027-01-02
 tags: ["kubernetes","memory","limits","debugging"]
 relatedTool:
   name: "Kubernetes Resource Calculator"
@@ -17,8 +18,8 @@ A pod is restarting and you can't see why. The logs end mid-request with nothing
     Last State:     Terminated
       Reason:       OOMKilled
       Exit Code:    137
-      Started:      Mon, 29 Aug 2026 09:14:02 +0000
-      Finished:     Mon, 29 Aug 2026 09:41:37 +0000
+      Started:      Mon, 17 Aug 2026 09:14:02 +0000
+      Finished:     Mon, 17 Aug 2026 09:41:37 +0000
     Restart Count:  6
 ```
 
@@ -52,9 +53,10 @@ kubectl get pods -o json \
       | "\($p)\t\(.name)\trestarts=\(.restartCount)"'
 ```
 
-Also check events, which sometimes name the node-level pressure that triggered it:
+Also check events, which sometimes name the node-level pressure that triggered it. The `OOMKilling` event [comes from node-problem-detector](https://github.com/kubernetes/node-problem-detector/blob/master/config/kernel-monitor.json); the kubelet itself records [`SystemOOM`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/oom/oom_watcher_linux.go) when the whole node runs out:
 
 ```bash
+# only on clusters that run node-problem-detector
 kubectl get events --field-selector reason=OOMKilling -A
 ```
 
@@ -68,7 +70,7 @@ Ask which of these you have:
 
 **A leak.** Memory climbs steadily over minutes or hours until it hits the ceiling, and the time-to-OOM is proportional to the limit. Doubling the limit doubles the time between restarts and fixes nothing. The tell is that `Started` and `Finished` in `Last State` are far apart, and the interval grows when you raise the limit.
 
-**A runtime that ignores the cgroup.** The JVM before it was container-aware, Node's default old-space, Go with no `GOMEMLIMIT` — the runtime sizes its heap against the *node's* total memory, not the container's limit, then confidently allocates past the ceiling. This is extremely common and looks exactly like a leak from the outside.
+**A runtime that ignores the cgroup.** The JVM before it was container-aware, or Node's default old-space: the runtime sizes its heap against the *node's* total memory, not the container's limit, then confidently allocates past the ceiling. Go with no `GOMEMLIMIT` knows nothing about the limit and lets its heap grow until the kernel steps in. This is extremely common and looks exactly like a leak from the outside.
 
 For the JVM, use the container-aware flags rather than a fixed `-Xmx`:
 
@@ -83,12 +85,10 @@ For Go 1.19+, tell the runtime the ceiling so the garbage collector works agains
 ```yaml
 env:
   - name: GOMEMLIMIT
-    valueFrom:
-      resourceFieldRef:
-        resource: limits.memory
+    value: "460MiB"   # about 90% of a 512Mi limit
 ```
 
-`resourceFieldRef` reads the container's own limit, so the two can never drift apart.
+[Leave 5 to 10%](https://go.dev/doc/gc-guide) for memory the Go runtime does not count, and change both numbers together.
 
 ## The requests-versus-limits mistake behind most of it
 
@@ -99,23 +99,25 @@ Memory and CPU behave completely differently under pressure, and conflating them
 
 That asymmetry has a direct consequence: **CPU limits are optional and often harmful; memory limits are essential.**
 
-The second half is the Quality of Service class, which decides who gets killed first when the *node* runs out of memory:
+The second half is what happens when the *node* runs out of memory. The kubelet [first evicts pods that use more than they requested, then looks at priority](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#pod-selection-for-kubelet-eviction). The Quality of Service class is a good estimate of that order:
 
-| requests vs limits | QoS class | Eviction order |
+| requests vs limits | QoS class | Likely order |
 |---|---|---|
-| Not set | `BestEffort` | Killed first |
+| Not set | `BestEffort` | Usually first |
 | requests < limits | `Burstable` | Middle |
-| requests == limits | `Guaranteed` | Killed last |
+| requests == limits, CPU and memory | `Guaranteed` | Usually last |
 
-A pod with no memory request is `BestEffort` and is the first thing evicted under node pressure — even if it was using very little. If a workload matters, give it a request. For anything latency-sensitive, set request equal to limit and get `Guaranteed`.
+A pod with no request at all is `BestEffort`: anything it uses is above its request, so it is among the first to go. If a workload matters, give it a request. For `Guaranteed`, set CPU and memory requests [equal to their limits in every container](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/#guaranteed). That is the one case where you accept a CPU limit.
 
 ```yaml
+# CPU and memory limits both equal the requests -> Guaranteed
 resources:
   requests:
     memory: "512Mi"
     cpu: "250m"
   limits:
-    memory: "512Mi"     # equal to request -> Guaranteed
+    memory: "512Mi"
+    cpu: "250m"
 ```
 
 ## Sizing it, and checking what it costs
@@ -140,7 +142,7 @@ To be clear about what that does and does not do: it will not tell you *why* a c
 2. Check whether time-to-OOM scales with the limit. If it does, you have a leak or a runtime ignoring the cgroup — fix that, don't raise the ceiling.
 3. If the runtime is the JVM, Node or Go, make it container-aware before touching limits.
 4. Size from `max_over_time(container_memory_working_set_bytes[7d])` plus headroom.
-5. Set a memory *request* as well as a limit, so the pod isn't `BestEffort` and first to be evicted.
+5. Set a memory *request* as well as a limit, so the pod isn't `BestEffort` and among the first to be evicted.
 6. Total it across replicas and confirm it still fits the node pool.
 
 The recurring theme: exit code 137 is a report that something exceeded a boundary, not a description of the bug. The useful question is never "how much memory should I add" but "does this workload's memory grow with time, and does its runtime know what its ceiling is".

@@ -7,7 +7,13 @@
  * `tools.fixtures.ts`; this one is not in that table.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { SEL, blockAnalytics, focusIsInCodeMirror, readHash, toolPath } from './_shared';
+import {
+  SEL,
+  blockAnalytics,
+  expectAddressStaysEmpty,
+  focusIsInCodeMirror,
+  toolPath,
+} from './_shared';
 
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
@@ -70,16 +76,18 @@ test.describe('J11 validator by keyboard', () => {
   test(`${SLUG}: Ctrl+Enter runs, Escape leaves the editor and Tab goes on`, async ({ page }) => {
     await openAtFirstChip(page);
     await writeInEditor(page, WORKFLOW);
-    // The check that follows typing shows the finding but leaves the address
-    // alone. Only a run that the visitor asked for writes the address.
     await expect(rows(page)).toHaveCount(1);
-    expect(await readHash(page)).toBe('');
+    await expectAddressStaysEmpty(page, 'typing');
 
+    // A run draws the panel anew, so the marked row goes. The text stays as it
+    // is (no blank line was added), and the address stays empty.
+    await rows(page).first().evaluate((row) => row.setAttribute('data-before-run', ''));
     await page.keyboard.press('ControlOrMeta+Enter');
-    await expect
-      .poll(() => readHash(page))
-      .toBe(`#gha=${Buffer.from(WORKFLOW).toString('base64url')}`); // and no blank line was added
+    await expect(page.locator('[data-before-run]')).toHaveCount(0);
     await expect(rows(page)).toHaveCount(1);
+    await expectAddressStaysEmpty(page, 'Run');
+    const link = (await page.locator(SEL.copyLink).getAttribute('data-copy')) ?? '';
+    expect(new URL(link).hash).toBe(`#gha=${Buffer.from(WORKFLOW).toString('base64url')}`);
 
     // In the editor Tab indents; without Escape a keyboard user is stuck here.
     await page.keyboard.press('Tab');

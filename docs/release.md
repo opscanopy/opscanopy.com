@@ -1,3 +1,5 @@
+> **The release of January 2027 is described in [docs/growth/release.md](growth/release.md).** This file describes the release of December 2026.
+
 # Release: the GitHub Actions validator, made right
 
 For the founder. By Camila Duarte (Growth Marketer), 2026-12-27. Branch `fix/github-actions-validator`, compared with `main` at 9925d96. Nothing is committed.

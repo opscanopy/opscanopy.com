@@ -12,6 +12,9 @@ export const fr: Messages = {
   'runner.title': 'Le job « {job} » demande le runner « {label} », qui semble être une faute de frappe pour « {near} ».',
   'runner.detail': 'GitHub n’a aucun runner hébergé de ce nom. Sauf si vous avez un runner auto-hébergé ou personnalisé qui porte exactement ce nom, le job reste dans la file d’attente et ne démarre jamais.',
   'runner.fix': 'Écrivez `{near}`. Si le nom qui figure dans votre fichier est celui de votre propre runner, ignorez cet avertissement.',
+  'runnerEnd.title': 'Le job « {job} » utilise le runner « {label} ». GitHub a fixé sa date de fin au {date}.',
+  'runnerEnd.detail': 'À partir de ce jour, GitHub ne démarre plus aucun job avec ce nom de runner, et des coupures de test planifiées peuvent déjà faire échouer des jobs avant cette date. Un runner auto-hébergé du même nom continue de fonctionner.',
+  'runnerEnd.fix': 'Utilisez `{next}` et exécutez le workflow une fois pour vérifier qu’il réussit toujours. Annonce de GitHub : {page}',
   'actionRef.title': 'L’étape {step} du job « {job} » utilise « {action} » sans version.',
   'actionRef.detail': 'Une action d’un autre dépôt a besoin d’une version après le signe @. Sans elle, GitHub rejette le fichier du workflow et n’en exécute rien.',
   'actionRef.fix': 'Écrivez `{action}@<full-commit-SHA>`. Un tag de version fonctionne aussi, mais son propriétaire peut le déplacer vers un autre code.',
@@ -40,7 +43,7 @@ export const fr: Messages = {
   'list.more': 'Autres résultats qui ne sont pas affichés : {count}',
   'verdict.cleanTitle': 'Aucun problème trouvé.',
   'verdict.checkedLabel': 'Vérifié :',
-  'verdict.checked': 'la syntaxe YAML ; les noms des déclencheurs ; les clés du workflow, des jobs et des étapes ; les noms de runners GitHub mal écrits dans runs-on ; les actions sans version ; les noms de contextes, d’étapes et de variables de matrice dans les expressions ; les fuseaux horaires des planifications ; les erreurs de sécurité courantes.',
+  'verdict.checked': 'la syntaxe YAML ; les noms des déclencheurs ; les clés du workflow, des jobs et des étapes ; les noms de runners GitHub mal écrits ou en fin de vie dans runs-on ; les actions sans version ; les noms de contextes, d’étapes et de variables de matrice dans les expressions ; les fuseaux horaires des planifications ; les erreurs de sécurité courantes.',
   'verdict.notCheckedLabel': 'Non vérifié :',
   'verdict.notChecked': 'le code shell des étapes run ; les entrées des actions ; la syntaxe des expressions et les noms de fonctions ; les clés et les contextes utilisés là où ils ne sont pas autorisés ; les id d’étape dans wait et cancel ; les clés de fusion YAML (<<) ; l’existence des actions, des secrets et des variables ; la réussite du workflow lors de son exécution.',
 };

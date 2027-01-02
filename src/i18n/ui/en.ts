@@ -85,6 +85,11 @@ const en = {
   'crosslinks.learnNewTo': 'New to {track}?',
   'crosslinks.learnCta': 'Read the {track} guide',
   'crosslinks.cheatsheetCta': 'Command reference: the {name}',
+  // Last line of the block. {github} and {email} are replaced by the two links
+  // below; a translation may put them in any order.
+  'crosslinks.report': 'Wrong result? Tell us {github} or {email}.',
+  'crosslinks.reportGithub': 'on GitHub',
+  'crosslinks.reportEmail': 'by email',
 
   // Command palette (Ctrl/⌘+K)
   'palette.dialogLabel': 'Command palette',
@@ -229,6 +234,9 @@ const en = {
   'search.inputLabel': 'Search the site',
   'search.placeholder': 'subnet, cron, docker compose…',
   'search.hint': 'Results update as you type — press Enter to run now.',
+  // Link to this page from /tools/, the command palette and the Tools menu.
+  // {query} is what the visitor typed there.
+  'search.wholeSite': 'Search the whole site for “{query}”',
   'search.initialEmptyPrefix': 'Type to search tools, guides, and blog posts — try',
   'search.exampleOr': 'or',
   'search.noscriptPrefix': 'Search runs entirely in your browser — enable JavaScript to use it, or',

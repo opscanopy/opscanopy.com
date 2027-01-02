@@ -169,3 +169,13 @@ describe('an allocation covering the whole parent is flagged, not silently green
     expect(r.allocated[0].note ?? '').not.toMatch(/entire parent/i);
   });
 });
+
+describe('a comment after an allocation', () => {
+  it('the block counts as used and is not offered', () => {
+    const r = split('10.0.0.0/24', '10.0.0.0/26 # web\r\n# spare\r\n10.0.0.64/26\t# db', 26);
+    expect(r.allocated).toEqual([{ cidr: '10.0.0.0/26', ok: true }, { cidr: '10.0.0.64/26', ok: true }]);
+    expect(statsOf(r).used).toBe('128');
+    expect(r.freeCidrs).toEqual(['10.0.0.128/25']);
+    expect(r.nextFree).toBe('10.0.0.128/26');
+  });
+});

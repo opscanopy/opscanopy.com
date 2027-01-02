@@ -17,6 +17,7 @@ import {
   classify,
   type IpVersion,
 } from '../ip-core';
+import { portError } from '../ip-lines';
 import type { ConvertResult, ConvertRow } from './types';
 
 /** Thin space (U+2009) used for display-only digit grouping. */
@@ -140,6 +141,10 @@ export function convert(input: string): ConvertResult {
     );
     s = base;
   }
+
+  // An address with a port, before its `:` is read as IPv6 or as binary.
+  const port = portError(s);
+  if (port) return bad(port);
 
   // 0b — strip a %zone when what precedes it looks like an IPv6 base.
   let zone: string | undefined;

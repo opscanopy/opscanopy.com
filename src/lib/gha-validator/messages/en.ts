@@ -3,7 +3,8 @@
  * English is the source; the other languages are typed as `Messages`, so a
  * missing key is a type error. `{name}` is a placeholder, filled by format.ts.
  *
- * Backticks become <code> in the fix texts only (render.ts escapes first).
+ * Backticks become <code> in titles, details and fix texts (render.ts escapes
+ * first). The texts here use them in the fixes only.
  * The older findings stay English in every language and live in engine.ts.
  */
 export const en = {
@@ -43,9 +44,12 @@ export const en = {
   'repeat.lines': 'The same mistake is also on: {lines}.',
   'repeat.line': 'line {n}',
   'list.more': 'Further findings that are not shown: {count}',
+  'runnerEnd.title': 'Job “{job}” uses the runner “{label}”. GitHub’s end date for it is {date}.',
+  'runnerEnd.detail': 'From that day GitHub starts no job with this name, and planned test stops can fail jobs before it. A self-hosted runner with the same name keeps working.',
+  'runnerEnd.fix': 'Use `{next}` and run the workflow once to see that it still passes. GitHub’s announcement: {page}',
   'verdict.cleanTitle': 'No issues found.',
   'verdict.checkedLabel': 'Checked:',
-  'verdict.checked': 'YAML syntax; trigger names; workflow, job and step keys; misspelled GitHub runner names in runs-on; missing action versions; context, step and matrix names in expressions; schedule time zones; common security mistakes.',
+  'verdict.checked': 'YAML syntax; trigger names; workflow, job and step keys; misspelled or retired GitHub runner names in runs-on; missing action versions; context, step and matrix names in expressions; schedule time zones; common security mistakes.',
   'verdict.notCheckedLabel': 'Not checked:',
   'verdict.notChecked': 'shell code in run steps; the inputs of actions; expression syntax and function names; whether a key or context is allowed in its place; step ids in wait and cancel; YAML merge keys (<<); whether actions, secrets and variables exist; whether the workflow succeeds when it runs.',
 };

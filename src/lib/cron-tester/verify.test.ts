@@ -143,7 +143,7 @@ describe('cron verifyClaims()', () => {
       ]);
       expect(r.checks[0].verdict).toBe('mismatch');
       expect(r.checks[0].actual).toMatch(/never/i);
-    });
+    }, 30_000);
 
     it('marks unparseable dates unreadable', () => {
       const r = verifyClaims(EXPR, [

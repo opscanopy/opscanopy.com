@@ -213,6 +213,7 @@ interface Item {
 }
 
 const SPECIAL = new Set(['=', '!', '(', ')', ',', '>', '<']);
+const SPACE = /\s/;
 
 /** apimachinery's Lexer: skip whitespace, scan a special symbol, else an identifier. */
 function lex(input: string): Item[] {
@@ -220,7 +221,9 @@ function lex(input: string): Item[] {
   let i = 0;
   while (i < input.length) {
     const ch = input[i];
-    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v') {
+    // Every kind of space separates words, the same set the identifier scan
+    // below stops at, so an identifier is always at least one character long.
+    if (SPACE.test(ch)) {
       i += 1;
       continue;
     }
@@ -251,7 +254,7 @@ function lex(input: string): Item[] {
       continue;
     }
     let j = i;
-    while (j < input.length && !SPECIAL.has(input[j]) && !/\s/.test(input[j])) j += 1;
+    while (j < input.length && !SPECIAL.has(input[j]) && !SPACE.test(input[j])) j += 1;
     const lit = input.slice(i, j);
     items.push({ tok: lit === 'in' ? 'in' : lit === 'notin' ? 'notin' : 'ident', lit });
     i = j;

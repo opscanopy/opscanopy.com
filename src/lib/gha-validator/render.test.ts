@@ -145,6 +145,7 @@ describe.each(Object.entries(allMessages))('the verdict, %s', (_lang, m) => {
 const NEW_IDS = [
   'unknown-key',
   'runner-label-unknown',
+  'runner-label-retired',
   'action-ref-missing',
   'expression-context-unknown',
   'context-property-unknown',
@@ -312,6 +313,29 @@ describe('findingHtml', () => {
     // Backticks become inline code; everything else stays escaped.
     expect(html).toContain('<code>permissions: read-all</code>');
     expect(html).toContain('&lt;sha&gt;');
+  });
+
+  it('draws backticks as code in the title and the detail, not only in the fix', () => {
+    const html = findingHtml({ id: 'x', severity: 'error', title: 'No `on:` trigger.', detail: 'Add `on: push` or `on: pull_request`.' });
+    expect(html).toContain('</span>No <code>on:</code> trigger.</span>');
+    expect(html).toContain('<p class="gha-row__detail">Add <code>on: push</code> or <code>on: pull_request</code>.</p>');
+  });
+
+  it('escapes first: markup between backticks stays text', () => {
+    const evil = '`<img src=x onerror=alert(1)>` "`<`/code>`"';
+    const html = findingHtml({ id: 'x', severity: 'error', title: evil, detail: evil });
+    expect(count(html, '<code>&lt;img src=x onerror=alert(1)&gt;</code> &quot;<code>&lt;</code>/code&gt;`&quot;')).toBe(2);
+    expect(html).not.toContain('<img');
+    expect(count(html, '<code>')).toBe(count(html, '</code>'));
+  });
+
+  it.each(['“a`b` c”', '„a`b` c“', '« a`b` c »'])('leaves the quoted text %s of the visitor as written', (quoted) => {
+    const html = findingHtml({ id: 'x', severity: 'error', title: `Key ${quoted} in \`on:\`.`, detail: '' });
+    expect(html).toContain(`Key ${quoted} in <code>on:</code>.`);
+  });
+
+  it.each(examples.map((e) => [e.label, e.yaml]))('example "%s" shows no backtick', (_label, text) => {
+    expect(resultsHtml(validate(text, en), en)).not.toContain('`');
   });
 
   it('coerces an unknown severity to info', () => {

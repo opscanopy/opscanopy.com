@@ -221,6 +221,28 @@ describe('working cache storage (control)', () => {
   });
 });
 
+describe('a stored page holds nothing the visitor typed', () => {
+  it.each([
+    ['a search', '/search/?q=my-words', '/search/'],
+    ['a link with an input', '/jq-playground/?utm=x#s=my-input', '/jq-playground/'],
+  ])('%s is stored under the plain address', async (_, path, plain) => {
+    const caches = workingCaches();
+    await dispatch(loadSw({ caches, fetch: networkOk() }), path, 'navigate');
+    expect([...caches.store.get('oc-pages-test123')!.keys()]).toEqual([ORIGIN + plain]);
+  });
+
+  it('and is found again offline, whatever follows the address', async () => {
+    const caches = workingCaches({
+      'oc-pages-test123': { '/search/': new Response('search page', { status: 200 }) },
+    });
+    const offline = async () => {
+      throw new TypeError('Failed to fetch');
+    };
+    const res = await dispatch(loadSw({ caches, fetch: offline }), '/search/?q=other', 'navigate');
+    expect(await res.text()).toBe('search page');
+  });
+});
+
 describe('navigation timeout', () => {
   // A nav timer that fires at once, and a network that answers a moment later:
   // the page is slow, not offline.

@@ -103,7 +103,8 @@ export function resultHtml(result: SubnetResult, { localePrefix }: RenderOptions
     .join('');
 
   let chipsHtml = '';
-  if (result.normalized) {
+  // A mask on its own has no network to hand over to another tool.
+  if (result.normalized && !result.maskOnly) {
     const hash = buildIpHash(result.normalized);
     const chip = (href: string, text: string): string =>
       `<a class="snc-chip" href="${escapeHtml(href)}">${text}</a>`;
@@ -130,7 +131,7 @@ export function resultHtml(result: SubnetResult, { localePrefix }: RenderOptions
 
 /** "Label: value" lines for the Copy all button. */
 export function buildCopyAll(result: SubnetResult): string {
-  const lines: string[] = [`Network: ${result.title ?? ''}`];
+  const lines: string[] = [`${result.maskOnly ? 'Prefix' : 'Network'}: ${result.title ?? ''}`];
   for (const s of result.stats) lines.push(`${s.label}: ${s.value}`);
   for (const g of result.groups) for (const r of g.rows) lines.push(`${r.label}: ${r.value}`);
   return lines.join('\n');

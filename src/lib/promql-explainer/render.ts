@@ -48,9 +48,18 @@ export function normaliseBreakdown(raw: unknown): ExplainPart[] {
     .filter((p) => p.token.length > 0 || p.meaning.length > 0);
 }
 
+/**
+ * Engine prose with its `names` in code marks. Escaped FIRST, so the names — which
+ * come from the visitor's query — stay text. (`inlineCode()` does the same for our
+ * own copy, but leaves quotes alone.)
+ */
+function proseHtml(text: string): string {
+  return escapeHtml(text).replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
 function partHtml(p: ExplainPart): string {
   const token = p.token ? `<code class="pq-part__token">${escapeHtml(p.token)}</code>` : '';
-  const meaning = p.meaning ? `<span class="pq-part__meaning">${escapeHtml(p.meaning)}</span>` : '';
+  const meaning = p.meaning ? `<span class="pq-part__meaning">${proseHtml(p.meaning)}</span>` : '';
   return `<li class="pq-part">${token}${meaning}</li>`;
 }
 
@@ -80,7 +89,7 @@ export function resultHtml(result: ExplainResult): string {
 
   const explanationHtml = explanation
     ? '<div class="pq-explanation">' +
-      `<p class="pq-explanation__text">${escapeHtml(explanation)}</p></div>`
+      `<p class="pq-explanation__text">${proseHtml(explanation)}</p></div>`
     : '';
   const breakdownHtml =
     breakdown.length > 0 ? `<ul class="pq-breakdown">${breakdown.map(partHtml).join('')}</ul>` : '';

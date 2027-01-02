@@ -549,12 +549,34 @@ const PRECEDENCE: Record<string, number> = {
 /** `^` is right-associative; everything else left-associative. */
 const RIGHT_ASSOC = new Set(['^']);
 
+/** Quotes a word processor or chat puts in place of `"` and `'`. */
+const CURLY_QUOTE_RE = /^[\u2018-\u201F\u00AB\u00BB\u2039\u203A]$/;
+
 class Parser {
   private toks: Token[];
+  private src: string;
   private p = 0;
 
-  constructor(toks: Token[]) {
-    this.toks = toks;
+  constructor(src: string) {
+    this.toks = tokenize(src);
+    this.src = src;
+  }
+
+  /** "character 7", or "line 2, character 7" in a query over several lines. */
+  private place(t: Token): string {
+    const before = this.src.slice(0, t.pos).split('\n');
+    const column = [...before[before.length - 1]].length + 1;
+    return this.src.includes('\n') ? `line ${before.length}, character ${column}` : `character ${column}`;
+  }
+
+  /** The error for a token that cannot stand where it is, with its place. */
+  private unexpected(t: Token, advice: string): ParseError {
+    if (CURLY_QUOTE_RE.test(t.text)) {
+      return new ParseError(
+        `Curly quote ${t.text} at ${this.place(t)}. PromQL reads only straight quotes: type " instead.`,
+      );
+    }
+    return new ParseError(`Unexpected “${t.text}” at ${this.place(t)}: ${advice}`);
   }
 
   private peek(): Token {
@@ -582,6 +604,13 @@ class Parser {
     const node = this.parseBinary(0);
     if (!this.at('eof')) {
       const t = this.peek();
+      const before = this.toks[this.p - 1];
+      if (t.kind === 'colon' && before.kind === 'ident') {
+        throw new ParseError(
+          `Remove “${before.text}:” in front of the query. It is the key from the rule file, not PromQL.`,
+        );
+      }
+      if (CURLY_QUOTE_RE.test(t.text)) throw this.unexpected(t, '');
       throw new ParseError(`Unexpected “${t.text || 'input'}” after a complete expression.`);
     }
     return node;
@@ -665,12 +694,15 @@ class Parser {
     return parts.join('').replace(/,(?=\S)/g, ', ');
   }
 
-  /** Unary +/- prefix, then a primary. */
+  /**
+   * Unary +/- prefix, then a primary. `^` binds tighter than the sign in front of
+   * it (`-2 ^ 2` is -4), and everything else binds looser.
+   */
   private parseUnary(): Node {
     const t = this.peek();
     if (t.kind === 'op' && (t.text === '-' || t.text === '+')) {
       this.next();
-      const expr = this.parseUnary();
+      const expr = this.parseBinary(PRECEDENCE['^']);
       return { type: 'unary', op: t.text, expr } satisfies UnaryNode;
     }
     return this.parsePostfix(this.parsePrimary());
@@ -688,11 +720,13 @@ class Parser {
       this.next();
       const range = this.readRangeDuration();
       let step: string | null = null;
-      if (this.at('colon')) {
+      const isSubquery = this.at('colon');
+      if (isSubquery) {
         this.next();
         step = this.readRangeDuration();
       }
       this.expect('rbracket', 'a closing “]” for the range');
+      if (!isSubquery && node.type !== 'selector') throw new ParseError(misplacedRange(node, range));
       node = this.attachRange(node, range, step);
     }
 
@@ -802,6 +836,7 @@ class Parser {
       return this.parseIdentExpr();
     }
 
+    if (CURLY_QUOTE_RE.test(t.text)) throw this.unexpected(t, '');
     throw new ParseError(
       t.kind === 'eof'
         ? 'The query ended unexpectedly.'
@@ -834,18 +869,16 @@ class Parser {
 
     // Otherwise it is a metric name (optionally with a {…} selector / range).
     // Support recording-rule names that include ':' — stitch ident:ident back.
+    // Only a ':' with no space on either side is part of the name: `expr: up`,
+    // copied from a rule file, is a key and a query.
     let metric = name;
-    while (this.at('colon')) {
-      // Only treat ':' as part of the name when NOT inside a bracket context;
-      // here we are at primary position so a ':' glued to idents is a name.
-      const save = this.p;
-      this.next(); // colon
-      if (this.at('ident')) {
-        metric += ':' + this.next().text;
-      } else {
-        this.p = save;
-        break;
-      }
+    let end = nameTok.pos + name.length;
+    while (this.at('colon') && this.peek().pos === end) {
+      const part = this.toks[this.p + 1];
+      if (part.kind !== 'ident' || part.pos !== end + 1) break;
+      this.p += 2;
+      metric += ':' + part.text;
+      end = part.pos + part.text.length;
     }
     return this.parseSelector(metric);
   }
@@ -878,35 +911,48 @@ class Parser {
     };
     if (this.at('lbrace')) {
       this.next();
-      node.matchers = this.parseMatchers();
+      this.parseMatchers(node);
       this.expect('rbrace', 'a closing “}” for the label matchers');
     }
     return node;
   }
 
-  /** Parse the contents of a `{ … }` label-matcher block. */
-  private parseMatchers(): LabelMatcher[] {
-    const matchers: LabelMatcher[] = [];
+  /**
+   * Parse the contents of a `{ … }` block into `node`: label matchers, and at most
+   * one quoted metric name (`{"http.requests", job="api"}`, Prometheus 3). Stops at
+   * the first token that does not belong: a skipped one used to be explained as
+   * `job equals ""`.
+   */
+  private parseMatchers(node: SelectorNode): void {
     while (!this.at('rbrace') && !this.at('eof')) {
-      const nameTok = this.peek();
-      if (nameTok.kind !== 'ident') {
-        // Skip an unexpected token defensively rather than failing the parse.
-        this.next();
-        if (this.at('comma')) this.next();
-        continue;
+      const nameTok = this.next();
+      if (nameTok.kind !== 'ident' && nameTok.kind !== 'string') {
+        throw this.unexpected(nameTok, 'a label name goes here, e.g. {job="api"}.');
       }
-      const labelName = this.next().text;
-      const opTok = this.peek();
-      let op = '=';
-      if (opTok.kind === 'op' && opTok.text in MATCHER_OPS) {
-        op = this.next().text;
+      const name = nameTok.kind === 'string' ? unquote(nameTok.text) : nameTok.text;
+
+      if (nameTok.kind === 'string' && (this.at('comma') || this.at('rbrace'))) {
+        if (node.metric) {
+          throw new ParseError(`The metric name is set twice: “${node.metric}” and “${name}”.`);
+        }
+        node.metric = name;
+      } else {
+        const opTok = this.next();
+        if (opTok.kind !== 'op' || !Object.hasOwn(MATCHER_OPS, opTok.text)) {
+          throw this.unexpected(opTok, `=, !=, =~ or !~ goes behind the label “${name}”.`);
+        }
+        const valueTok = this.next();
+        if (valueTok.kind !== 'string') {
+          throw this.unexpected(valueTok, `the value of “${name}” needs quotes, e.g. ${name}="api".`);
+        }
+        node.matchers.push({ name, op: opTok.text, value: valueTok.text });
       }
-      let value = '';
-      if (this.at('string')) value = this.next().text;
-      matchers.push({ name: labelName, op, value });
+
       if (this.at('comma')) this.next();
+      else if (!this.at('rbrace') && !this.at('eof')) {
+        throw this.unexpected(this.peek(), 'a comma goes between two label matchers.');
+      }
     }
-    return matchers;
   }
 
   /** Parse an aggregation expression, with grouping before or after the args. */
@@ -961,6 +1007,19 @@ class Parser {
 /* ══════════════════════════════════════════════════════════════════════════ *
  *  RENDERER  — AST → English explanation + token breakdown.
  * ══════════════════════════════════════════════════════════════════════════ */
+
+/** The error for `sum(x)[5m]`: in Prometheus' words, with the usual repair. */
+function misplacedRange(node: Node, range: string): string {
+  const window = range || '5m';
+  const advice =
+    node.type === 'agg'
+      ? `Put the function inside the aggregation: ${node.name}(rate(metric[${window}])).`
+      : `Put the range on the metric itself: rate(metric[${window}]).`;
+  return (
+    `ranges only allowed for vector selectors. ${advice} ` +
+    `For a subquery, add a colon and a step: [${window}:1m].`
+  );
+}
 
 /** Strip the surrounding quotes from a string-literal token, if present. */
 function unquote(s: string): string {
@@ -1432,8 +1491,7 @@ export function explain(query: string): ExplainResult {
   let node: Node | null = null;
   let parseError: string | null = null;
   try {
-    const toks = tokenize(trimmed);
-    node = new Parser(toks).parse();
+    node = new Parser(raw).parse();
   } catch (e) {
     parseError = e instanceof ParseError ? e.message : 'This does not look like a valid PromQL query.';
   }

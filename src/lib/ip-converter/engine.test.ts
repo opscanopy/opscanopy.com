@@ -372,3 +372,19 @@ describe('ip-converter convert()', () => {
     });
   });
 });
+
+describe('an address with a port', () => {
+  it.each([
+    ['10.0.0.5:8080', '10.0.0.5'],
+    ['10.0.0.1:1010', '10.0.0.1'],
+    ['[2001:db8::1]:443', '2001:db8::1'],
+    ['[fe80::1%eth0]:443', 'fe80::1'],
+  ])('%s: the error names the port', (input, address) => {
+    expect(convert(input).error).toBe(`This is an address with a port. Remove the port: ${address}`);
+  });
+
+  it('binary with dots and colons is still read as binary', () => {
+    expect(convert('11000000.10101000.00000001.00001010').valid).toBe(true);
+    expect(row(convert('11000000:10101000:00000001:00001010'), 'Dotted decimal')).toBe('192.168.1.10');
+  });
+});

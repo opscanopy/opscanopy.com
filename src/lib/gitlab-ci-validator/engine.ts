@@ -615,6 +615,8 @@ function checkJob(
   const toLine = nextTopLevelLine(lineIndex, jobLine);
 
   if (!isRecord(rawJob)) {
+    // A hidden key may hold anything, e.g. a list of commands for a YAML anchor.
+    if (isHidden(jobId)) return;
     add({
       id: 'job-not-mapping',
       severity: 'error',
@@ -812,6 +814,8 @@ function checkNeeds(
           : undefined;
     if (target === undefined) continue; // cross-project needs (pipeline/project) — out of scope
     if (!known.has(target)) {
+      // `optional: true` is GitLab's way to need a job that may not be there.
+      if (isRecord(need) && need.optional === true) continue;
       add({
         id: 'needs-unknown-job',
         severity: 'error',

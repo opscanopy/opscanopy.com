@@ -2,6 +2,7 @@
 title: "Des expressions régulières robustes pour les lignes de log"
 description: "Un guide pratique pour construire des regex qui analysent les lignes de log de manière fiable : ancrage, groupes de capture, échappement et gourmandise."
 pubDate: 2026-05-27
+updatedDate: 2027-01-02
 tags: ["regex", "logs", "parsing"]
 lang: fr
 translationOf: "regex-for-log-lines"
@@ -90,6 +91,8 @@ Les groupes nommés (`(?<status>…)`) se lisent bien mieux que `\1`, `\2` six m
 ```
 (?im)^(?<ts>\S+)\s+(?<level>error|warn|info|debug)\b
 ```
+
+JavaScript n'accepte pas `(?im)` au début. En JavaScript et dans notre testeur, laissez-le de côté et activez les [drapeaux](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_expressions#advanced_searching_with_flags) `i` et `m`.
 
 ## Testez contre les lignes qui cassent les choses
 

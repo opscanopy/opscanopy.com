@@ -2,6 +2,7 @@
 title: "Déboguer le routage d'Alertmanager : le mauvais receiver"
 description: "Vos alertes partent vers le mauvais receiver, ou vers aucun ? Déboguez le routage d'Alertmanager : first-match-wins, continue oublié et routes catch-all."
 pubDate: 2026-06-18
+updatedDate: 2027-01-02
 tags: ["alertmanager","observability","alerting"]
 lang: fr
 translationOf: "debug-alertmanager-routing"
@@ -97,7 +98,7 @@ matchers:
 
 **Un label manquant vaut la chaîne vide.** Alertmanager traite un label absent de l'alerte comme `""`, donc `team=""` matche une alerte qui n'a *aucun* label `team`, et `team!=""` exige qu'il soit présent et non vide. Si vous écrivez `match: { team: frontend }` mais que l'alerte ne positionne jamais de label `team`, le matcher compare `frontend` à `""`, échoue, et la route est sautée — vous retombez plus bas.
 
-**Opérateurs et quoting dans les chaînes `matchers:`.** La forme moderne `matchers:` prend des chaînes comme `foo="bar"`, `foo=~"re"`, `foo!="x"` et `foo!~"re"` ; la valeur peut être entre guillemets ou nue. Les opérateurs à deux caractères (`=~`, `!~`, `!=`) sont reconnus avant le simple `=`, donc `severity!="info"` se parse comme un « différent de ». Si vous vous trompez de quoting — un guillemet laissé ouvert, par exemple — le matcher est invalide ; or un matcher invalide ne peut pas tenir, donc la route est sautée.
+**Opérateurs et quoting dans les chaînes `matchers:`.** La forme moderne `matchers:` prend des chaînes comme `foo="bar"`, `foo=~"re"`, `foo!="x"` et `foo!~"re"` ; la valeur peut être entre guillemets ou nue. Les opérateurs à deux caractères (`=~`, `!~`, `!=`) sont reconnus avant le simple `=`, donc `severity!="info"` se parse comme un « différent de ». Si vous vous trompez de quoting, par exemple avec un guillemet laissé ouvert, [Alertmanager refuse le fichier entier](https://github.com/prometheus/alertmanager/blob/main/pkg/labels/parse.go). [`amtool check-config`](https://prometheus.io/docs/alerting/latest/configuration/) montre l'erreur avant le rechargement.
 
 Voici une route de matchers qui combine une regex avec une inégalité :
 
@@ -134,7 +135,7 @@ routes:
     match: { service: database }
 ```
 
-`severity=~".*"` matche toute alerte qui possède un label `severity` (ancré, mais `.*` couvre la valeur entière). C'est le premier sibling, donc le balayage s'arrête là — `db-pager` est du code mort. L'équipe base de données n'est jamais paginée.
+`severity=~".*"` matche **toutes** les alertes, même celles qui n'ont pas de label `severity`, car [un label manquant compte comme une chaîne vide](https://prometheus.io/docs/alerting/latest/configuration/#inhibit_rule). C'est le premier sibling, donc le balayage s'arrête là — `db-pager` est du code mort. L'équipe base de données n'est jamais paginée.
 
 Il y a deux bonnes manières de raisonner sur un catch-all. Soit vous placez vos routes spécifiques en premier et la route large en dernier :
 
@@ -258,7 +259,7 @@ Si ce sont les règles qui vous intéressent plutôt que le correctif — les tr
 
 ## Trouver le receiver correspondant dès maintenant : un débogueur de routes Alertmanager dans le navigateur
 
-Quand l'arbre dépasse quelques nœuds, parcourez-le avec l'[Alertmanager Route Tester](/alertmanager-route-tester/) plutôt que dans votre tête. Collez votre arbre de routes — un simple bloc `route:` ou un `alertmanager.yml` complet, dont seul le bloc `route` est lu — et les labels de l'alerte d'exemple, un `key=value` par ligne. Il reproduit la sémantique à l'identique : first-match-wins, fan-out via `continue: true`, regex ancrées, label manquant traité comme chaîne vide, et héritage du grouping.
+Quand l'arbre dépasse quelques nœuds, parcourez-le avec l'[Alertmanager Route Tester](/alertmanager-route-tester/) plutôt que dans votre tête. Collez votre arbre de routes — un simple bloc `route:` ou un `alertmanager.yml` complet : l'outil parcourt son bloc `route` et vérifie que les receivers et les intervalles de temps qu'il nomme existent — et les labels de l'alerte d'exemple, un `key=value` par ligne. Il suit les mêmes règles : first-match-wins, fan-out via `continue: true`, regex ancrées, label manquant traité comme chaîne vide, et héritage du grouping. Il n'applique pas les mute times ; il montre donc aussi une route qui est en sourdine en ce moment.
 
 Ce que vous récupérez, c'est chaque receiver que l'alerte atteint, dans l'ordre d'évaluation, chacun accompagné de son fil d'Ariane de route depuis la racine jusqu'au nœud matché, d'un tag sur tout match atteint uniquement via `continue`, et du `group_by` effectif après héritage. C'est un essai à blanc du dispatch — aucune notification n'est envoyée, rien n'est téléversé, et tout s'exécute dans votre navigateur, de sorte que vous pouvez coller en toute sécurité des noms de receivers internes et des labels d'équipe privés.
 

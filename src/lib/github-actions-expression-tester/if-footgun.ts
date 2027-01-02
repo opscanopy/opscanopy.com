@@ -14,11 +14,11 @@
  *
  *     if: ${{ github.event_name == 'push' }}
  *
- * This module detects both shapes (mixed text outside `${{ }}`, and bare literal
- * text with no delimiters) and returns a warning the island surfaces prominently.
+ * This module detects that shape, text outside `${{ }}`, and returns a warning the
+ * island surfaces prominently. Text with no `${{ }}` at all is another matter:
+ * GitHub reads it as an expression and refuses it when it is none (condition.ts).
  */
 import type { ExprWarning } from './types';
-import { parse } from './expr-parser';
 
 /** One ${{ }} span. A `}}` inside a single-quoted literal does not close it
  *  (`''` escapes fall out of the alternation: two adjacent literals). A `'`
@@ -33,26 +33,10 @@ export function analyzeIfCondition(raw: string): ExprWarning | null {
 
   const spans = [...text.matchAll(SPAN_RE)];
 
-  // Case A — no ${{ }} at all.
-  if (spans.length === 0) {
-    // GitHub evaluates a bare `if:` value as an expression too, so
-    // `if: success()` and `if: github.ref == 'refs/heads/main'` are valid and
-    // NOT always-true. Only warn when the text is NOT a valid expression — i.e.
-    // genuine literal prose like "merge me" that coerces to a truthy string.
-    const lowered = text.toLowerCase();
-    if (lowered === 'true' || lowered === 'false') return null;
-    if (!parse(text).error) return null;
-    return {
-      id: 'literal-if-always-true',
-      severity: 'warning',
-      message:
-        'This if: has no ${{ }} and is not a valid expression, so GitHub treats it as a non-empty string — it is ALWAYS true. Wrap the whole condition in ${{ … }}.',
-      from: 0,
-      to: raw.length,
-    };
-  }
+  // No ${{ }} at all: the whole text is one expression, valid or refused.
+  if (spans.length === 0) return null;
 
-  // Case B — one or more ${{ }} spans, but meaningful text exists OUTSIDE them.
+  // One or more ${{ }} spans, but meaningful text exists OUTSIDE them.
   // After substitution that leftover text makes the whole value a literal string.
   const outside = text.replace(SPAN_RE, '').trim();
   if (outside !== '') {

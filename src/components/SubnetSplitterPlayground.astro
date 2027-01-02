@@ -26,6 +26,7 @@
 import { examples as prerenderedExamples } from '../lib/subnet-splitter/examples';
 import { split } from '../lib/subnet-splitter/engine';
 import { resultHtml, summaryText, EMPTY_HTML } from '../lib/subnet-splitter/render';
+import { terraformText } from '../lib/subnet-splitter/terraform';
 import ExampleChips from './playground/ExampleChips.astro';
 import RunHint from './playground/RunHint.astro';
 import SnapshotBar from './playground/SnapshotBar.astro';
@@ -46,6 +47,7 @@ const seedResult = seedExample
   : null;
 const seedHtml = seedResult && seedResult.valid ? resultHtml(seedResult) : EMPTY_HTML;
 const seedSummary = seedResult && seedResult.valid ? summaryText(seedResult) : '';
+const seedHasTerraform = seedResult !== null && terraformText(seedResult) !== '';
 const seedPrefix =
   seedExample && seedExample.newPrefix !== null ? String(seedExample.newPrefix) : undefined;
 const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
@@ -122,6 +124,12 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       <Fragment slot="actions">
         <CopyButton kind="link" id="spl-share" />
       </Fragment>
+      {/* Names the `cidrsubnet()` line under each block and copies them all. The
+          payload lives on the button only: it goes into no link and no storage. */}
+      <div id="spl-tf" class="spl-tf" hidden={!seedHasTerraform}>
+        <span class="spl-tf__label">Terraform <code>cidrsubnet()</code></span>
+        <CopyButton kind="value" id="spl-copy-tf" label="Copy Terraform lines" />
+      </div>
       {/* Seeded at build time (see `seedHtml` above) so the answer is in the
           static HTML; the client replaces it with the same markup on boot. */}
       <div id="spl-results" class="spl-results" set:html={seedHtml} data-results></div>
@@ -219,6 +227,26 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     min-height: var(--control-h-lg);
   }
 
+  /* Caption and copy button over the first list. */
+  .spl-tf {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    min-height: var(--control-h-sm);
+    margin-bottom: 8px;
+  }
+  .spl-tf[hidden] {
+    display: none;
+  }
+  .spl-tf__label {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--color-inverse-mute);
+  }
+
   /* ── Runtime-injected markup (render.ts; styled with :global) ──────────
      Light rules first as the documented defaults; the slab re-skin follows,
      anchored on this component's own `.spl-results` container (the panel
@@ -267,6 +295,25 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     line-height: 20px;
     color: var(--color-ink);
     word-break: break-word;
+  }
+  /* A block with its Terraform call on a second line under the address. */
+  :global(.spl-line--tf) {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  :global(.spl-line--tf > span:nth-child(2)) {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  :global(.spl-line__tf) {
+    flex: 0 0 100%;
+    min-width: 0;
+    padding-left: 17px;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--color-mute);
+    word-break: normal;
+    overflow-wrap: break-word;
   }
   :global(.spl-line + .spl-line) {
     border-top: 1px solid var(--color-hairline);
@@ -395,6 +442,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
   }
   .spl-results :global(.spl-block__note),
   .spl-results :global(.spl-line__meta),
+  .spl-results :global(.spl-line__tf),
   .spl-results :global(.spl-none) {
     color: var(--color-inverse-mute);
   }
@@ -427,6 +475,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
 <script>
   import { EMPTY_HTML, errorHtml, resultHtml, summaryText } from '../lib/subnet-splitter/render';
+  import { terraformText } from '../lib/subnet-splitter/terraform';
   import { wireRunKeys } from '../lib/run-keys';
   import { wireCopyButtons } from '../lib/playground-kit/copy';
   import { syncChipsByIndex, CHIP_SELECTOR } from '../lib/playground-kit/chips';
@@ -622,8 +671,18 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         buildHash(value, prefixInput!.value.trim(), allocatedInput!.value);
     }
 
+    const tfRow = el<HTMLElement>(root, '#spl-tf');
+    const tfBtn = el<HTMLButtonElement>(root, '#spl-copy-tf');
+
+    function setTerraform(text: string): void {
+      if (!tfRow || !tfBtn) return;
+      tfRow.hidden = tfBtn.hidden = text === '';
+      tfBtn.dataset.copy = text;
+    }
+
     function evaluate(userInitiated = false): void {
       clearFieldErrors();
+      setTerraform('');
       const parent = parentInput!.value;
       if (parent.trim().length === 0) {
         renderEmpty(resultsBox!, summaryEl!);
@@ -676,6 +735,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         return;
       }
       renderResult(resultsBox!, summaryEl!, result);
+      setTerraform(terraformText(result));
       showShare(parent.trim());
       // A boot seed (deep link, restored value, first example) is not user
       // input: it neither rewrites the URL nor records a last input.

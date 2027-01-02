@@ -1,7 +1,8 @@
 /**
  * Base64 Encoder / Decoder — bundled examples spanning the useful cases:
  * a plain encode, a plain decode, a url-safe token (no padding, -/_ alphabet),
- * and a JSON string that exercises multibyte-safe UTF-8 round-tripping.
+ * a JSON string that exercises multibyte-safe UTF-8 round-tripping, and a whole
+ * Kubernetes Secret with made-up values.
  */
 import type { Base64Example } from './types';
 
@@ -32,6 +33,24 @@ export const examples: Base64Example[] = [
     label: 'Encode — a JSON string',
     input: '{"name":"Café","ok":true}',
     mode: 'encode',
+    urlSafe: false,
+  },
+  {
+    id: 'kubernetes-secret',
+    label: 'Kubernetes Secret',
+    input: `apiVersion: v1
+kind: Secret
+metadata:
+  name: shop-db
+  namespace: staging
+type: Opaque
+data:
+  username: c2hvcA==
+  password: bWFkZS11cC1wYXNzd29yZA==
+stringData:
+  host: db.staging.example.com
+`,
+    mode: 'decode',
     urlSafe: false,
   },
 ];

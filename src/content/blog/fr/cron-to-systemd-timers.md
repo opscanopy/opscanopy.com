@@ -2,7 +2,7 @@
 title: "Migrer de cron vers les timers systemd"
 description: "Un guide pratique pour convertir des entrées crontab en unités .timer et .service systemd : syntaxe OnCalendar, journalisation, délais et rattrapage."
 pubDate: 2026-05-20
-updatedDate: 2026-10-04
+updatedDate: 2027-01-02
 tags: ["systemd", "cron", "linux"]
 lang: fr
 translationOf: "cron-to-systemd-timers"
@@ -94,16 +94,10 @@ La partie la plus difficile de la migration est le champ de planification, car s
 Il existe aussi des raccourcis pratiques — `hourly`, `daily`, `weekly`, `monthly` — si bien que `OnCalendar=daily` équivaut à minuit chaque jour. La commande la plus utile durant la migration est `systemd-analyze calendar`, qui analyse une expression et vous montre les prochaines heures de déclenchement :
 
 ```bash
-$ systemd-analyze calendar --iterations=3 'Mon..Fri *-*-* 09:00:00'
-  Original form: Mon..Fri *-*-* 09:00:00
-Normalized form: Mon..Fri *-*-* 09:00:00
-    Next elapse: Mon 2026-06-08 09:00:00 UTC
-       From now: 4h 12min left
-       (next 3)  Tue 2026-06-09 09:00:00 UTC
-                 Wed 2026-06-10 09:00:00 UTC
+systemd-analyze calendar --iterations=3 'Mon..Fri *-*-* 09:00:00'
 ```
 
-Si cette sortie correspond à ce que faisait votre ligne cron, la planification est correcte. Si ce n'est pas le cas, vous avez attrapé le bug avant sa mise en production.
+L'option [`--iterations=3`](https://man7.org/linux/man-pages/man1/systemd-analyze.1.html) demande les trois prochaines heures au lieu d'une seule. Si elles correspondent à ce que faisait votre ligne cron, la planification est correcte. Si ce n'est pas le cas, vous avez attrapé le bug avant sa mise en production.
 
 ## Convertir cron en systemd : les planifications qui ne se transposent pas telles quelles
 
@@ -175,8 +169,10 @@ sudo systemctl start backup.service  # trigger a manual run to test now
 
 `systemctl start backup.service` exécute la tâche immédiatement, indépendamment de la planification — le moyen le plus propre de confirmer que la moitié service fonctionne avant de faire confiance au timer.
 
+Si la tâche renouvelle des certificats, vérifiez aussi ses dates : à partir du 10 février 2027, les certificats Let's Encrypt durent 64 jours au lieu de 90. [Votre renouvellement suit-il ?](/fr/blog/lets-encrypt-64-day-certificates/) montre quelles planifications arrivent trop tard.
+
 ## Ne traduisez pas chaque champ à la main
 
-La partie mécanique — transformer cinq champs cron en une ligne `OnCalendar` et échafauder la paire `.timer`/`.service` — est exactement le genre de chose qu'il est facile de se tromper subtilement à la main, surtout avec les valeurs de pas, les plages et les cas limites du jour de la semaine. Notre **convertisseur Cron vers systemd** le fait dans le navigateur : collez une ligne crontab, obtenez une unité timer et service prête à éditer avec l'expression `OnCalendar` correcte et des notes de migration, sans que rien ne soit téléversé où que ce soit.
+La partie mécanique — transformer cinq champs cron en une ligne `OnCalendar` et échafauder la paire `.timer`/`.service` — est exactement le genre de chose qu'il est facile de se tromper subtilement à la main, surtout avec les valeurs de pas, les plages et les cas limites du jour de la semaine. Notre **convertisseur Cron vers systemd** le fait dans le navigateur : collez une crontab, une ligne à la fois, et obtenez une unité timer et service prête à éditer avec l'expression `OnCalendar` correcte et des notes de migration, sans que rien ne soit téléversé où que ce soit.
 
 [Convertissez votre crontab en timers systemd →](/cron-to-systemd/)

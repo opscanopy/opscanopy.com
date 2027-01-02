@@ -62,6 +62,7 @@ export interface ExprWarning {
     | 'hashfiles-stub'
     | 'event-payload-stub'
     | 'format-index'
+    | 'case-arguments'
     | 'star-misuse'
     | 'unmodelled-context';
   severity: 'warning' | 'info';
@@ -77,8 +78,14 @@ export interface EvaluateResult {
   /** Deterministic string rendering of `value` exactly as GitHub substitutes it
    *  into a string context (true→"true", null→"", object→JSON, …). */
   rendered: string;
-  /** Truthiness under GitHub's rules — what an `if:` would decide. */
+  /** Truthiness under GitHub's rules: the condition alone. */
   truthy: boolean;
+  /** The `if:` calls no status function, so GitHub evaluates `success() && (…)`. */
+  impliedSuccess: boolean;
+  /** Would the step run: `truthy`, and success() when GitHub adds it. */
+  stepRuns: boolean;
+  /** How to run after a failure; set when GitHub's own success() is false. */
+  hint?: string;
   /** Inside-out reading of the expression (period-terminated, OpsCanopy voice). */
   explanation: string;
   /** Token-by-token glosses. */

@@ -2,7 +2,7 @@
 title: "LogQL vs PromQL: la misma consulta en ambos lenguajes"
 description: "LogQL toma prestada la forma de PromQL, pero parte de líneas de log, no de métricas. Cómo se alinean ambos lenguajes, dónde se traducen bien y dónde no."
 pubDate: 2026-06-05
-updatedDate: 2026-10-04
+updatedDate: 2027-01-02
 tags: ["logql", "promql", "observability"]
 lang: es
 translationOf: "logql-vs-promql"
@@ -46,7 +46,7 @@ La forma de LogQL que responde la misma pregunta a partir de logs:
 sum by (status) (rate({job="api"} | logfmt [5m]))
 ```
 
-Los operadores de agregación (`sum`, `avg`, `min`, `max`, `count`, `topk`, `quantile`) y las cláusulas de agrupación `by` / `without` se comportan de forma idéntica. Los operadores de comparación (`>`, `<`, `==`, `!=`) y la aritmética binaria funcionan de la misma manera, por lo que un umbral de alerta se traslada casi al pie de la letra:
+Los operadores de agregación (`sum`, `avg`, `min`, `max`, `count`, `topk`) y las cláusulas de agrupación `by` / `without` se comportan de forma idéntica. (El `quantile` de PromQL no tiene gemelo en LogQL; usa `quantile_over_time` sobre un valor desempaquetado. La documentación de Loki enumera [los operadores que admite](https://grafana.com/docs/loki/latest/query/metric_queries/#built-in-aggregation-operators).) Los operadores de comparación (`>`, `<`, `==`, `!=`) y la aritmética binaria funcionan de la misma manera, por lo que un umbral de alerta se traslada casi al pie de la letra:
 
 ```promql
 # PromQL: more than 10 errors/sec
@@ -64,7 +64,7 @@ La familia `_over_time` de Loki también refleja las funciones de rango de Prome
 
 Las trampas se concentran en torno a la mitad de LogQL que PromQL no tiene.
 
-**`rate` significa dos cosas diferentes.** En PromQL, `rate(counter[5m])` tiene en cuenta los reinicios del contador — está diseñado para series monótonamente crecientes. En LogQL, `rate({...}[5m])` es el **conteo de líneas** por segundo, sin semántica de reinicio, porque las líneas de log no se reinician. La palabra clave coincide; el significado no. Si recurres a `increase()` esperando el comportamiento de contador de PromQL, simplemente no hay nada que incrementar.
+**`rate` significa dos cosas diferentes.** En PromQL, `rate(counter[5m])` tiene en cuenta los reinicios del contador — está diseñado para series monótonamente crecientes. En LogQL, `rate({...}[5m])` es el **conteo de líneas** por segundo, sin semántica de reinicio, porque las líneas de log no se reinician. La palabra clave coincide; el significado no. Si recurres a `increase()` esperando el comportamiento de contador de PromQL, simplemente no hay nada que incrementar. Si una línea de log lleva el valor de un contador, [`rate_counter`](https://grafana.com/docs/loki/latest/query/metric_queries/#unwrapped-range-aggregations) sobre `| unwrap` es la excepción.
 
 **Debes extraer un valor antes de poder hacer cálculos sobre él.** Las muestras de PromQL ya son números. Las líneas de Loki son texto, así que cualquier agregación sobre un *valor* (latencia, bytes, un campo numérico) necesita un parser más `unwrap`:
 
@@ -108,8 +108,10 @@ Cuando muevas una consulta entre los dos lenguajes, recorre estos pasos en orden
 4. **Revisa de nuevo la semántica de `rate`.** Decide si te refieres al conteo de líneas por segundo (Loki) o a la tasa de contador (Prometheus). No son el mismo número.
 5. **Acepta que algunas cosas no se corresponderán.** `histogram_quantile` sobre histogramas nativos de Prometheus, el `resets()` de contadores y las series respaldadas por reglas de grabación no tienen una forma limpia en LogQL — y los filtros de línea de texto libre no tienen forma en PromQL.
 
+Un fallo que ninguna traducción arregla: si el dashboard en el que pegas la consulta viene de una exportación, sus paneles pueden seguir apuntando a un placeholder como `${DS_LOKI}` en lugar de a un datasource real, y entonces todos los paneles muestran [`Datasource ${DS_LOKI} was not found`](/es/blog/grafana-datasource-was-not-found/), diga lo que diga la consulta.
+
 ## Tradúcela sin conjeturas
 
-Mantener ambos dialectos en la cabeza a la vez es exactamente el tipo de cambio de contexto que produce errores silenciosos — un `rate` que significa lo que no debe, un `unwrap` que falta, un selector que compila pero no coincide con nada. El **LogQL ↔ PromQL Helper** hace la parte mecánica por ti: pega una consulta en cualquiera de los dos lenguajes y obtén el equivalente más cercano en el otro, además de notas explícitas sobre qué se correspondió con limpieza y qué no se pudo. Se ejecuta enteramente en tu navegador — tus consultas nunca salen del dispositivo — para que puedas verificar la coherencia de una traducción antes de que llegue a un dashboard o a una regla de alerta.
+Mantener ambos dialectos en la cabeza a la vez es exactamente el tipo de cambio de contexto que produce errores silenciosos — un `rate` que significa lo que no debe, un `unwrap` que falta, un selector que compila pero no coincide con nada. El **LogQL ↔ PromQL Helper** hace la parte mecánica por ti: pega una consulta en cualquiera de los dos lenguajes y obtén el equivalente más cercano en el otro, además de notas explícitas sobre qué se correspondió con limpieza y qué no se pudo. De LogQL a PromQL, por ejemplo, convierte `count_over_time` en `increase()` y dice por qué: PromQL también tiene un `count_over_time`, pero ese cuenta scrapes, no eventos. Lo que no puede traducir, como una consulta `topk(5, …)` o `rate_counter`, lo rechaza con un error en lugar de adivinar. Se ejecuta enteramente en tu navegador — tus consultas nunca salen del dispositivo — para que puedas verificar la coherencia de una traducción antes de que llegue a un dashboard o a una regla de alerta.
 
 [Abrir el LogQL ↔ PromQL Helper →](/logql-promql-helper/)

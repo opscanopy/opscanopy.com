@@ -395,3 +395,68 @@ describe('2026-10-07 review fixes', () => {
     expect(errors(buildPolicy('identity', [allow(['s3:ListBucket'], ['arn:aws:s3:::'])], cat)).join('\n')).toMatch(/"arn:aws:s3:::" has no resource part/);
   });
 });
+
+// docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_oidc_secure-by-default.html and
+// id_roles_create_for-idp_oidc.html: IAM wants sub or job_workflow_ref, not only wildcards.
+describe('GitHub Actions trust policy', () => {
+  const GH = 'token.actions.githubusercontent.com';
+  const aud = { op: 'StringEquals', key: `${GH}:aud`, values: ['sts.amazonaws.com'] };
+  const trust = (conditions: Statement['conditions'], extra: Partial<Statement> = {}) =>
+    buildPolicy('trust', [
+      allow(['sts:AssumeRoleWithWebIdentity'], [], {
+        principals: [{ type: 'Federated', ids: [`arn:aws:iam::123456789012:oidc-provider/${GH}`] }],
+        conditions,
+        ...extra,
+      }),
+    ]);
+  const cond = (op: string, claim: string, ...values: string[]) => [aud, { op, key: `${GH}:${claim}`, values }];
+
+  it.each([
+    ['no condition', []],
+    ['aud only', [aud]],
+    ['sub = *', cond('StringLike', 'sub', '*')],
+    ['sub = **?', cond('StringLike', 'sub', '**?')],
+    ['one value of two is only a wildcard', cond('StringLike', 'sub', 'repo:o/r:*', '*')],
+    ['a condition that only excludes', cond('StringNotLike', 'sub', 'repo:o/r:*')],
+    ['another provider', [aud, { op: 'StringLike', key: 'agent.buildkite.com:sub', values: ['repo:o/r:*'] }]],
+  ])('%s is an error', (_name, conditions) => {
+    const r = trust(conditions);
+    expect(r.valid).toBe(false);
+    expect(errors(r).join()).toMatch(/githubusercontent\.com:sub.*any GitHub repository could assume the role/);
+  });
+
+  it.each([
+    ['sub', cond('StringLike', 'sub', 'repo:o/r:*')],
+    ['sub, exact', cond('StringEquals', 'sub', 'repo:o/r:ref:refs/heads/main')],
+    ['sub for a whole organization', cond('StringLike', 'sub', 'repo:o/*')],
+    ['job_workflow_ref', cond('StringLike', 'job_workflow_ref', 'o/r/.github/workflows/deploy.yml@*')],
+    ['capitals in the key', [aud, { op: 'StringLike', key: 'Token.Actions.GithubUserContent.com:Sub', values: ['repo:o/r:*'] }]],
+    ['a set operator', cond('ForAnyValue:StringLike', 'sub', 'repo:o/r:*')],
+  ])('%s is enough', (_name, conditions) => {
+    expect(errors(trust(conditions))).toEqual([]);
+  });
+
+  it('a Deny statement and a private provider need no sub', () => {
+    expect(errors(trust([], { effect: 'Deny' }))).toEqual([]);
+    const own = { principals: [{ type: 'Federated' as const, ids: ['arn:aws:iam::123456789012:oidc-provider/id.example.com'] }] };
+    expect(errors(trust([], own))).toEqual([]);
+  });
+});
+
+// docs.aws.amazon.com/IAM/latest/UserGuide/access-analyzer-reference-policy-checks.html
+describe('actions in a bucket policy', () => {
+  const bucket = (...actions: string[]) =>
+    buildPolicy('s3-bucket', [allow(actions, ['arn:aws:s3:::b/*'], { principals: [{ type: 'AWS', ids: ['123456789012'] }] })]);
+
+  it.each(['kms:Decrypt', 'ec2:RunInstances'])('%s is an error', (action) => {
+    const r = bucket('s3:GetObject', action);
+    expect(r.valid).toBe(false);
+    expect(errors(r)).toEqual([
+      `Statement 1: ${action} cannot appear in an S3 bucket policy; it may list only S3 actions such as s3:GetObject.`,
+    ]);
+  });
+
+  it.each(['s3:GetObject', 'S3:GetObject', 's3:*', '*', 's3express:CreateSession'])('%s is accepted', (action) => {
+    expect(errors(bucket(action))).toEqual([]);
+  });
+});

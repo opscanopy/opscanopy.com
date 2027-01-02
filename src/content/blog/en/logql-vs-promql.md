@@ -2,7 +2,7 @@
 title: "LogQL vs PromQL: the same query in both languages"
 description: "LogQL borrows PromQL’s shape but starts from log lines, not metrics. How the two query languages line up, where they translate cleanly, and where they don’t."
 pubDate: 2026-06-05
-updatedDate: 2026-10-04
+updatedDate: 2027-01-02
 tags: ["logql", "promql", "observability"]
 relatedTool:
   name: "LogQL ↔ PromQL Helper"
@@ -48,7 +48,7 @@ The LogQL shape that answers the same question from logs:
 sum by (status) (rate({job="api"} | logfmt [5m]))
 ```
 
-The aggregation operators (`sum`, `avg`, `min`, `max`, `count`, `topk`, `quantile`) and the `by` / `without` grouping clauses behave identically. Comparison operators (`>`, `<`, `==`, `!=`) and binary arithmetic work the same way, which is why an alert threshold ports over almost verbatim:
+The aggregation operators (`sum`, `avg`, `min`, `max`, `count`, `topk`) and the `by` / `without` grouping clauses behave identically. (PromQL’s `quantile` has no LogQL twin; use `quantile_over_time` on an unwrapped value. Loki’s docs list [the operators it supports](https://grafana.com/docs/loki/latest/query/metric_queries/#built-in-aggregation-operators).) Comparison operators (`>`, `<`, `==`, `!=`) and binary arithmetic work the same way, which is why an alert threshold ports over almost verbatim:
 
 ```promql
 # PromQL: more than 10 errors/sec
@@ -66,7 +66,7 @@ Loki’s `_over_time` family also mirrors Prometheus’s range functions where t
 
 The traps cluster around the half of LogQL that PromQL doesn’t have.
 
-**`rate` means two different things.** In PromQL, `rate(counter[5m])` accounts for counter resets — it’s built for monotonically increasing series. In LogQL, `rate({...}[5m])` is per-second **line count**, with no reset semantics, because log lines don’t reset. The keyword matches; the meaning doesn’t. If you reach for `increase()` expecting PromQL counter behaviour, there’s simply nothing to increase.
+**`rate` means two different things.** In PromQL, `rate(counter[5m])` accounts for counter resets — it’s built for monotonically increasing series. In LogQL, `rate({...}[5m])` is per-second **line count**, with no reset semantics, because log lines don’t reset. The keyword matches; the meaning doesn’t. If you reach for `increase()` expecting PromQL counter behaviour, there’s simply nothing to increase. If a log line carries a counter value, [`rate_counter`](https://grafana.com/docs/loki/latest/query/metric_queries/#unwrapped-range-aggregations) over `| unwrap` is the exception.
 
 **You must extract a value before you can do math on it.** PromQL samples are already numbers. Loki lines are text, so any aggregation over a *value* (latency, bytes, a numeric field) needs a parser plus `unwrap`:
 
@@ -114,6 +114,6 @@ One failure no translation fixes: if the dashboard you paste the query into came
 
 ## Translate it without the guesswork
 
-Holding both dialects in your head at once is exactly the kind of context-switching that produces silent bugs — a `rate` that means the wrong thing, a missing `unwrap`, a selector that compiles but matches nothing. The **LogQL ↔ PromQL Helper** does the mechanical part for you: paste a query in either language, get the closest equivalent in the other, plus explicit notes on what mapped cleanly and what couldn’t. It runs entirely in your browser — your queries never leave the device — so you can sanity-check a translation before it lands in a dashboard or an alert rule.
+Holding both dialects in your head at once is exactly the kind of context-switching that produces silent bugs — a `rate` that means the wrong thing, a missing `unwrap`, a selector that compiles but matches nothing. The **LogQL ↔ PromQL Helper** does the mechanical part for you: paste a query in either language, get the closest equivalent in the other, plus explicit notes on what mapped cleanly and what couldn’t. From LogQL to PromQL, for example, it turns `count_over_time` into `increase()` and says why: PromQL has a `count_over_time` too, but that one counts scrapes, not events. What it can’t translate, such as a `topk(5, …)` query or `rate_counter`, it refuses with an error instead of guessing. It runs entirely in your browser — your queries never leave the device — so you can sanity-check a translation before it lands in a dashboard or an alert rule.
 
 [Open the LogQL ↔ PromQL Helper →](/logql-promql-helper/)

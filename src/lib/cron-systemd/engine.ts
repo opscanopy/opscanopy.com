@@ -258,6 +258,9 @@ function renderNumeric(
         return `${pad2(part.from)}..${pad2(part.to)}`;
       case 'step': {
         const to = part.to ?? spec.max;
+        // A step that cannot repeat inside its range fires once, at the start.
+        // systemd refuses it ("00/60"), so write the start value alone.
+        if (part.from + part.step > to) return pad2(part.from);
         // systemd supports "from..to/step" and "*/step". When the cron step
         // started at a bare value (e.g. "5/10") we render the explicit range.
         const span = to - part.from;
@@ -399,7 +402,12 @@ function renderTimer(
 }
 
 /** Render the oneshot `.service` unit body. */
-function renderService(description: string, command: string, user: string | null): string {
+function renderService(
+  description: string,
+  command: string,
+  user: string | null,
+  environment: string[],
+): string {
   return [
     '[Unit]',
     `Description=${description}`,
@@ -407,6 +415,7 @@ function renderService(description: string, command: string, user: string | null
     '[Service]',
     'Type=oneshot',
     ...(user ? [`User=${user}`] : []),
+    ...environment.map((assignment) => `Environment=${assignment}`),
     `ExecStart=${command}`,
     '',
   ].join('\n');
@@ -592,6 +601,12 @@ export function convert(
   });
 }
 
+/** Syntax only a shell understands: pipes, redirects, variables, globs. */
+const SHELL_SYNTAX = /[|&;<>$`(){}*?]/;
+
+/** One leading `NAME=value` whose value needs no shell and no unquoting. */
+const LEADING_ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*=[^\s'"\\]*)\s+(?=\S)/;
+
 /* ────────────────────────────────────────────────────────────────────────
  * Shared finalisation: attach command notes and render both unit files.
  * ──────────────────────────────────────────────────────────────────────── */
@@ -611,16 +626,18 @@ function finalize(args: FinalizeArgs): SystemdResult {
   const { unitName, timerLine, onCalendarDisplay, commandWasGiven, notes } = args;
   let command = args.command.trim();
   let user: string | null = null;
+  const environment: string[] = [];
 
   if (commandWasGiven && command) {
     // /etc/crontab and /etc/cron.d lines carry a user column before the
     // command. "root" is unambiguous (no program is called that), so it moves
-    // to User=; any other user-shaped word before an absolute path only gets a
-    // warning, since "nice /usr/bin/x" has the same shape.
+    // to User= whatever follows; any other user-shaped word before an absolute
+    // path only gets a warning, since "nice /usr/bin/x" has the same shape.
+    const rootCol = /^root\s+(\S.*)$/.exec(command);
     const userCol = /^([a-z_][a-z0-9_-]*\$?)\s+(\/\S.*)$/.exec(command);
-    if (userCol && userCol[1] === 'root') {
+    if (rootCol) {
       user = 'root';
-      command = userCol[2];
+      command = rootCol[1];
       notes.push(
         '“root” looks like the user column of an /etc/crontab or /etc/cron.d line, so it was moved to User=root ' +
           'and left out of ExecStart. For a system timer you can also drop User= — system units run as root by default.',
@@ -634,7 +651,8 @@ function finalize(args: FinalizeArgs): SystemdResult {
 
     // Note how the command was interpreted: cron runs commands via /bin/sh, so
     // shell features (pipes, redirects, env, &&) need wrapping for systemd.
-    if (/[|&;<>$`(){}*?]/.test(command)) {
+    const needsShell = SHELL_SYNTAX.test(command);
+    if (needsShell) {
       notes.push(
         'The command uses shell syntax (pipes, redirects, variables, etc.). ' +
           'cron runs through /bin/sh, so wrap it: ExecStart=/bin/sh -lc \'…\'.',
@@ -658,8 +676,32 @@ function finalize(args: FinalizeArgs): SystemdResult {
       );
     }
 
+    // cron's shell reads "FOO=bar /opt/x" as a variable for the command; systemd
+    // would take "FOO=bar" as the program. A line that needs a shell anyway stays
+    // whole: the note above wraps it, and the shell sets the variable itself.
+    if (!needsShell) {
+      for (let m = LEADING_ASSIGNMENT.exec(command); m; m = LEADING_ASSIGNMENT.exec(command)) {
+        environment.push(m[1]);
+        command = command.slice(m[0].length);
+      }
+      if (environment.length > 0) {
+        notes.push(
+          `The command started with ${environment.length === 1 ? 'a variable' : 'variables'} (` +
+            `${environment.join(' ')}), so ${environment.length === 1 ? 'it was' : 'they were'} moved to Environment=. ` +
+            'systemd takes the first word of ExecStart as the program.',
+        );
+      }
+    }
+
     // systemd requires an absolute path or a shell wrapper for ExecStart.
-    if (!command.startsWith('/') && !/^\S+=/.test(command)) {
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(command)) {
+      if (!needsShell) {
+        notes.push(
+          'The command starts with a variable assignment that systemd would take as the program. ' +
+            'Wrap it: ExecStart=/bin/sh -c \'…\'.',
+        );
+      }
+    } else if (!command.startsWith('/')) {
       notes.push(
         'ExecStart should be an absolute path (e.g. /usr/bin/…). Adjust if the command isn’t absolute.',
       );
@@ -674,7 +716,7 @@ function finalize(args: FinalizeArgs): SystemdResult {
 
   const description = `${unitName} (converted from crontab)`;
   const timerUnit = renderTimer(unitName, description, timerLine);
-  const serviceUnit = renderService(description, command, user);
+  const serviceUnit = renderService(description, command, user, environment);
 
   return {
     valid: true,

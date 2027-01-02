@@ -2,6 +2,7 @@
 title: "x509: certificate signed by unknown authority — the fix"
 description: "What the error actually means, the four causes ranked by how often they bite, and the one-line openssl check that shows whether an intermediate is missing."
 pubDate: 2026-08-15
+updatedDate: 2027-01-02
 tags: ["tls","certificates","docker","go","security"]
 relatedTool:
   name: "Certificate Decoder & Chain Checker"
@@ -95,18 +96,18 @@ After reloading, re-run the `grep -c` above and confirm the count went up.
 
 ### 2. Your container has no CA bundle at all
 
-If the failure only happens inside a container, suspect the image before the network. Minimal base images ship no trust store, so *every* public certificate is signed by an unknown authority — the client has no roots whatsoever.
+If the failure only happens inside a container, suspect the image before the network. Some minimal base images ship no trust store, and then *every* public certificate is signed by an unknown authority — the client has no roots whatsoever.
 
 ```dockerfile
-# Alpine — no CA bundle by default
-RUN apk add --no-cache ca-certificates
-
-# Debian/Ubuntu slim — usually present, but reinstall if it was stripped
+# Debian/Ubuntu slim — no CA bundle by default
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+
+# Alpine — the bundle is there; install the package when you need update-ca-certificates
+RUN apk add --no-cache ca-certificates
 ```
 
-For `scratch` or distroless images, copy the bundle in from a build stage:
+You can check both: `debian:stable-slim` has no `/etc/ssl/certs`, while [`alpine` ships `ca-certificates-bundle`](https://github.com/docker-library/repo-info/blob/master/repos/alpine/local/latest.md) and the [distroless images](https://github.com/GoogleContainerTools/distroless/blob/main/base/README.md) contain the certificates too. A `scratch` image has nothing at all, so copy the bundle in from a build stage:
 
 ```dockerfile
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
@@ -135,7 +136,7 @@ Internal services, a local dev stack, a private registry. Here the error is corr
 
 This is by far the most common way people meet this error in practice, because it is what `docker login` and `docker pull` against a private registry produce on day one.
 
-**The Docker daemon does not use the system trust store for registries.** It reads a per-registry directory, and the path must match the registry hostname *and port* exactly:
+**The Docker daemon reads a [per-registry directory](https://docs.docker.com/engine/security/certificates/)** in addition to the [system roots](https://github.com/moby/moby/blob/master/daemon/pkg/registry/registry.go). On Linux the path must match the registry hostname *and port* exactly:
 
 ```bash
 # note: directory name = exactly what you type after docker login,
@@ -143,16 +144,15 @@ This is by far the most common way people meet this error in practice, because i
 # are two different directories.
 sudo mkdir -p /etc/docker/certs.d/registry.internal:5000
 sudo cp ca.crt /etc/docker/certs.d/registry.internal:5000/ca.crt
-sudo systemctl restart docker
 ```
 
 Three details that account for most of the "I did that and it still fails" follow-ups:
 
-- **The file must be named `ca.crt`.** Not `ca.pem`, not `registry.crt`. The daemon looks for that name (plus `*.cert` / `*.key` for client auth).
+- **The ending decides.** A `*.crt` file is read as a CA. `*.cert` with `*.key` is a client certificate. A CA saved as `ca.pem` or `ca.cert` is not used as one.
 - **The port is part of the directory name.** A registry on `:5000` needs `registry.internal:5000`, and a registry on 443 needs the bare hostname.
-- **Restart the daemon.** It reads that directory at startup, so the file appearing is not enough.
+- **[No restart is needed](https://distribution.github.io/distribution/about/insecure/)** for this directory. Restart the daemon only after you change the system trust store.
 
-For Kubernetes pulling the same registry, this path does not apply — the kubelet uses the *node's* system trust store, so install the CA there with `update-ca-certificates` and restart the kubelet. This is why an image can pull fine on your laptop and fail with `ImagePullBackOff` on the cluster.
+For Kubernetes pulling the same registry, this path does not apply. The node's container runtime pulls the image, not Docker. With containerd, put the CA in [`/etc/containerd/certs.d/<host>/hosts.toml`](https://github.com/containerd/containerd/blob/main/docs/hosts.md), or install it in the node's trust store and restart containerd. This is why an image can pull fine on your laptop and fail with `ImagePullBackOff` on the cluster.
 
 ## The fix that is not a fix
 
@@ -177,4 +177,4 @@ That trusts exactly what you decided to trust, and nothing else.
 3. Read the leaf's issuer. If it is your employer, install the corporate root.
 4. If it is genuinely self-signed, add that CA — do not skip verification.
 
-The through-line: `certificate signed by unknown authority` is nearly always a chain-assembly problem, and your browser's willingness to repair it silently is what makes it look like a client bug. Count the links first, and the cause usually names itself.
+The through-line: `certificate signed by unknown authority` is nearly always a chain-assembly problem, and your browser's willingness to repair it silently is what makes it look like a client bug. Count the links first, and the cause usually names itself. If the message says the certificate is [valid for another name](/blog/certificate-name-mismatch/), the chain is fine and the name is wrong.

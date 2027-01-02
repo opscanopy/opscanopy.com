@@ -211,3 +211,95 @@ describe('explain() — nested clauses read as noun phrases', () => {
     ).toMatch(/the sum, grouped by `le`.*, of the per-second average rate of increase of/);
   });
 });
+
+/* Repairs of January 2027. Expected results: promtool 3.17.0. */
+
+describe('PQ1: a fault inside the braces stops the explanation', () => {
+  it('PQ1: names the curly quote and its place', () => {
+    const r = explain('sum(rate(x{job=“api”}[5m]))');
+    expect(r.error).toMatch(/curly quote “ at character 16\b/i);
+    expect(r.error).toMatch(/straight quotes/);
+    expect(r.explanation).toBe('');
+  });
+
+  it.each([
+    ['x{job=="a"}', /“==” at character 6\b/],
+    ['x{a=b}', /“b” at character 5\b.*quotes/],
+    ['x{a="1" b="2"}', /“b” at character 9\b.*comma/],
+    ['x{a}', /“}” at character 4\b/],
+    ['x{a=}', /“}” at character 5\b/],
+    ['x{5="a"}', /“5” at character 3\b/],
+    ['x{,a="b"}', /“,” at character 3\b/],
+    ['  x{a=b}', /“b” at character 7\b/],
+    ['sum(\n  x{a=b}\n)', /“b” at line 2, character 7\b/],
+  ])('PQ1: %s', (q, message) => {
+    const r = explain(q);
+    expect(r.error).toMatch(message);
+    expect(r.explanation).toBe('');
+  });
+
+  it.each(['x{}', 'x{a="1",}', 'x{a="1", b!="2", c=~"3", d!~"4"}', "x{a='1'}", 'x{on="1", by="2"}', 'x{"my.label"="1"}'])(
+    'PQ1: %s is still explained',
+    (q) => {
+      expect(explain(q).error).toBeUndefined();
+    },
+  );
+});
+
+describe('PQ2: a range belongs on a selector', () => {
+  it('PQ2: rate(sum(x)[5m]) is refused, with the advice to put rate inside sum', () => {
+    const r = explain('rate(sum(x)[5m])');
+    expect(r.error).toMatch(/^ranges only allowed for vector selectors/);
+    expect(r.error).toContain('sum(rate(metric[5m]))');
+    expect(r.explanation).toBe('');
+  });
+
+  it.each(['rate(x[5m])[5m]', 'rate((x)[5m])', 'rate((a + b)[5m])'])('PQ2: %s is refused', (q) => {
+    expect(explain(q).error).toMatch(/^ranges only allowed for vector selectors/);
+  });
+});
+
+describe('PQ5: a quoted metric name inside the braces', () => {
+  it('PQ5: {"http.requests"} names the metric', () => {
+    expect(prose('{"http.requests"}')).toBe('The current value of the `http.requests` metric.');
+    expect(row('{"http.requests"}', 'http.requests')).toMatch(/metric being queried/);
+  });
+
+  it('PQ5: matchers beside the name are kept', () => {
+    expect(prose('{"http.requests", job="api"}')).toBe(
+      'The current value of the `http.requests` metric where job equals "api".',
+    );
+    expect(prose('{job="api", "http.requests"}')).toContain('`http.requests` metric');
+  });
+
+  it('PQ5: two metric names are an error', () => {
+    expect(explain('x{"y"}').error).toMatch(/metric name is set twice/i);
+  });
+});
+
+describe('PQ6: ^ binds tighter than a minus sign in front', () => {
+  it('PQ6: -x ^ 2 is the negation of the power', () => {
+    expect(prose('-x ^ 2')).toBe(
+      'The negation of the result of (the current value of the `x` metric, then raises that to the power of the scalar 2).',
+    );
+    expect(prose('-x ^ 2')).not.toBe(prose('(-x) ^ 2'));
+    expect(prose('-x ^ 2')).toBe(prose('-(x ^ 2)').replace('the result of (the result of (', 'the result of ('));
+  });
+
+  it('PQ6: * and a minus sign on the right side keep their reading', () => {
+    expect(prose('-x * 2')).toMatch(/^The negation of the current value of the `x` metric, then multiplies/);
+    expect(prose('2 ^ -x')).toMatch(/to the power of the negation of/);
+  });
+});
+
+describe('PQ8: expr: copied from a rule file', () => {
+  it.each(['expr: up == 0', 'expr: sum(rate(x[5m]))', '- expr: up', 'expr:\n  up == 0'])('PQ8: %s', (q) => {
+    const r = explain(q);
+    expect(r.error).toMatch(/Remove “expr:”/);
+    expect(r.explanation).toBe('');
+  });
+
+  it('PQ8: a recording-rule name with colons still works', () => {
+    expect(prose('job:http_requests:rate5m == 0')).toContain('`job:http_requests:rate5m` metric');
+  });
+});

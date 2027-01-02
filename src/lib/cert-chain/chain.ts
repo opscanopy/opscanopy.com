@@ -619,9 +619,9 @@ export function matchHostname(cert: ParsedCert, hostname: string): HostnameResul
       hostname: host,
       matched: false,
       reason:
-        `This certificate has no subjectAltName, and its commonName "${cert.commonName}" does not ` +
-        `match ${host} either. Browsers have ignored commonName since 2017, so a certificate ` +
-        `without a SAN cannot match any hostname at all.`,
+        'This certificate has no subjectAltName. Browsers, Go and curl 8.24 ignore commonName, so for them ' +
+        'it matches no hostname. Node.js and Java still compare the hostname with commonName, but ' +
+        (cert.commonName ? `"${cert.commonName}" does not match ${host} either.` : 'this certificate has none.'),
       namesChecked: 1,
     };
   }

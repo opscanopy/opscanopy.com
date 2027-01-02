@@ -2,6 +2,7 @@
 title: "Cómo depurar el enrutamiento de Alertmanager"
 description: "¿Las alertas van al receiver equivocado, o a ninguno? Depura el enrutamiento de Alertmanager: primera coincidencia, continue ausente, regex y catch-all."
 pubDate: 2026-06-18
+updatedDate: 2027-01-02
 tags: ["alertmanager","observability","alerting"]
 lang: es
 translationOf: "debug-alertmanager-routing"
@@ -97,7 +98,7 @@ matchers:
 
 **Un label ausente es la cadena vacía.** Alertmanager trata un label ausente en la alerta como `""`, así que `team=""` coincide con una alerta que *no* tiene label `team` y `team!=""` exige que esté presente y no vacío. Si escribes `match: { team: frontend }` pero la alerta nunca establece un label `team`, el matcher compara `frontend` contra `""`, falla, y la ruta se omite: te cuelas hacia abajo.
 
-**Operadores y comillas en las cadenas de `matchers:`.** La forma moderna `matchers:` toma cadenas como `foo="bar"`, `foo=~"re"`, `foo!="x"` y `foo!~"re"`; el valor puede ir entre comillas o sin ellas. Los operadores de dos caracteres (`=~`, `!~`, `!=`) se reconocen antes que el `=` simple, así que `severity!="info"` se analiza como un "distinto de". Equivoca las comillas (deja una comilla abierta, por ejemplo) y el matcher queda inválido; un matcher inválido no puede cumplirse, así que la ruta se omite.
+**Operadores y comillas en las cadenas de `matchers:`.** La forma moderna `matchers:` toma cadenas como `foo="bar"`, `foo=~"re"`, `foo!="x"` y `foo!~"re"`; el valor puede ir entre comillas o sin ellas. Los operadores de dos caracteres (`=~`, `!~`, `!=`) se reconocen antes que el `=` simple, así que `severity!="info"` se analiza como un "distinto de". Equivoca las comillas, por ejemplo con una comilla abierta, y [Alertmanager rechaza el archivo entero](https://github.com/prometheus/alertmanager/blob/main/pkg/labels/parse.go). [`amtool check-config`](https://prometheus.io/docs/alerting/latest/configuration/) muestra el error antes de que recargues.
 
 Esta es una ruta con matchers que combina una regex con una desigualdad:
 
@@ -134,7 +135,7 @@ routes:
     match: { service: database }
 ```
 
-`severity=~".*"` coincide con cualquier alerta que tenga un label `severity` (anclado, pero `.*` cubre todo el valor). Es el primer hermano, así que el escaneo se detiene ahí: `db-pager` es código muerto. El equipo de base de datos nunca recibe el aviso.
+`severity=~".*"` coincide con **todas** las alertas, incluso con una que no tenga el label `severity`, porque [un label ausente cuenta como una cadena vacía](https://prometheus.io/docs/alerting/latest/configuration/#inhibit_rule). Es el primer hermano, así que el escaneo se detiene ahí: `db-pager` es código muerto. El equipo de base de datos nunca recibe el aviso.
 
 Hay dos formas correctas de pensar en un catch-all. O pones tus rutas específicas primero y la amplia al final:
 
@@ -258,7 +259,7 @@ Si lo que buscas son las reglas y no el arreglo — las tres formas de matcher, 
 
 ## Encuentra ya el receiver coincidente: un depurador de rutas de Alertmanager en el navegador
 
-Cuando el árbol tiene más de unos pocos nodos, recórrelo con el [Alertmanager Route Tester](/alertmanager-route-tester/) en lugar de mentalmente. Pega tu árbol de rutas (un bloque `route:` pelado o un `alertmanager.yml` completo, del que solo se lee el bloque `route`) y los labels de la alerta de muestra, un `key=value` por línea. Reproduce la semántica exactamente: gana la primera coincidencia, el fan-out de `continue: true`, las regex ancladas, el label-ausente-como-cadena-vacía y la herencia de la agrupación.
+Cuando el árbol tiene más de unos pocos nodos, recórrelo con el [Alertmanager Route Tester](/alertmanager-route-tester/) en lugar de mentalmente. Pega tu árbol de rutas (un bloque `route:` pelado o un `alertmanager.yml` completo: el tester recorre su bloque `route` y comprueba que existan los receivers y los intervalos de tiempo que nombra) y los labels de la alerta de muestra, un `key=value` por línea. Sigue las mismas reglas: gana la primera coincidencia, el fan-out de `continue: true`, las regex ancladas, el label-ausente-como-cadena-vacía y la herencia de la agrupación. No aplica los mute times, así que también muestra una ruta que está silenciada en este momento.
 
 Lo que recuperas es cada receiver que la alerta alcanza, en orden de evaluación, cada uno con su miga de pan de la ruta desde la raíz hasta el nodo coincidente, una etiqueta en cualquier coincidencia alcanzada solo vía `continue`, y el `group_by` efectivo tras la herencia. Es un ensayo del despacho: no se envía ninguna notificación, no se sube nada, y todo se ejecuta en tu navegador, así que puedes pegar con seguridad nombres de receivers internos y labels de equipo privados.
 

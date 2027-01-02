@@ -28,7 +28,14 @@
  * instant typing ends, the attempt is discarded and retried.
  */
 import { expect, test } from '@playwright/test';
-import { errorSignals, isCalm, openTool, resultsOf, typeInput } from './_shared';
+import {
+  diagnosticsOf,
+  errorSignals,
+  isCalm,
+  openTool,
+  resultsOf,
+  typeInput,
+} from './_shared';
 import { TOOL_FIXTURES } from './tools.fixtures';
 
 /** Guarded window after the last keystroke during which nothing may go red. */
@@ -99,13 +106,15 @@ test.describe('J2 calm errors', () => {
       expect(measured, 'the calm window was never measured').toBe(true);
 
       // After the hold: the exact, specific diagnostic the engine returns.
-      await expect(resultsOf(page, fixture)).toContainText(fixture.calmErrorString, {
+      await expect(diagnosticsOf(page, fixture)).toContainText(fixture.calmErrorString, {
         timeout: DIAGNOSTIC_TIMEOUT_MS,
       });
 
       // The diagnostic replaced the result rather than blanking the panel, and
       // the input is flagged so the field itself shows the problem.
-      await expect(resultsOf(page, fixture)).not.toBeEmpty();
+      // A tool with an error box of its own must not leave the old result beside it.
+      if (fixture.errorSelector) await expect(resultsOf(page, fixture)).toBeEmpty();
+      await expect(diagnosticsOf(page, fixture)).toBeVisible();
       const settled = await errorSignals(page, fixture);
       expect(settled.ariaInvalid, 'the input should carry aria-invalid once the error shows').toBe(
         true,

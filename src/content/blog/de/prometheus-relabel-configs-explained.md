@@ -2,6 +2,7 @@
 title: "Prometheus-Relabel-Actions: keep, labelmap, hashmod"
 description: "Feldreferenz für alle 11 Prometheus-Relabel-Actions — replace, keep, drop, labelmap, labeldrop, hashmod, keepequal, lowercase — jeweils mit Beispiel."
 pubDate: 2026-06-13
+updatedDate: 2027-01-02
 tags: ["prometheus","observability","relabeling"]
 lang: de
 translationOf: "prometheus-relabel-configs-explained"
@@ -91,7 +92,7 @@ Füge die Source-Labels zusammen, gleiche den Regex ab, expandiere `$1`/`${1}` i
 `__address__="10.0.0.5:8080"` wird zu einem neuen Label `ip="10.0.0.5"`. Wenn der Regex nicht trifft, bleibt die Label-Menge unverändert. Es gibt hier eine scharfe Kante, die man sich merken sollte: **wenn das expandierte replacement der leere String ist, löscht `replace` das target_label**, statt es auf leer zu setzen.
 
 ```yaml
-# When tmp_instance is empty, this DELETES the instance label.
+# When tmp_instance is empty, (.+) does not match and instance stays.
 - source_labels: [tmp_instance]
   regex: "(.+)"
   target_label: instance
@@ -248,7 +249,7 @@ Das Zwei-Regeln-Muster für horizontales Sharding — in ein Temp-Label hashen, 
   regex: "0"
 ```
 
-Lasse das gegen vier Beispieladressen im Tester laufen, und du siehst genau, welche zwei oder drei auf Shard `0` landen und überleben — die anderen werden verworfen, markiert mit der verantwortlichen Regel und Action.
+Lasse das gegen vier Beispieladressen im Tester laufen, und du siehst genau, welche davon auf Shard `0` landen und überleben — die anderen werden verworfen, markiert mit der verantwortlichen Regel und Action.
 
 ### SD-Labels mit labelmap mappen, dann die Adresse umschreiben
 

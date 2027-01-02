@@ -177,6 +177,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     <ResultPanel slug="json-yaml-converter" prefix="jy" summary={seedSummary} split>
       <Fragment slot="actions">
         <CopyButton kind="link" id="jy-share" />
+        <span id="jy-share-note" class="jy-share-note" hidden></span>
         <CopyButton kind="all" id="jy-copy-all" label="Copy output" />
       </Fragment>
       {/* Seeded at build time (see `seedHtml` above) so the converted document
@@ -189,6 +190,15 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
 
 <style>
   @reference "../styles/global.css";
+
+  /* Beside "Copy link", on the slab: which value the link will contain. */
+  .jy-share-note {
+    min-width: 0;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--color-inverse-accent);
+    overflow-wrap: anywhere;
+  }
 
   /* ── Control row: direction / indent / sort (paper) ──────────────────── */
   .jy-controls {
@@ -290,8 +300,9 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
   }
   @media (pointer: coarse) {
     .jy-seg__btn,
+    .jy-check,
     .jy-switch {
-      min-height: var(--control-h-md);
+      min-height: var(--control-h-lg);
     }
   }
 
@@ -566,7 +577,10 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
 </style>
 
 <script>
+  import { createHashState } from '../lib/hash-state';
   import { getRestoredLastInput, recordToolLastInput, wireSnapshotUI } from '../lib/tool-state/wire';
+  import { looksSecret } from '../lib/tool-state/last-input';
+  import { linkNote } from '../lib/docker-run-to-compose/link-note';
   import { wireCopyButtons } from '../lib/playground-kit/copy';
   import { syncChipsByIndex, CHIP_SELECTOR } from '../lib/playground-kit/chips';
   import type { Extension } from '@codemirror/state';
@@ -603,8 +617,8 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
   /* Nothing goes red until the typing has been idle this long. */
   const ERROR_HOLD_MS = 600;
   /* Past ~2000 chars a fragment stops being a dependable URL (browser, proxy
-     and chat-client limits), so we neither write it nor offer the share link —
-     the converter itself keeps working on documents of any size. */
+     and chat-client limits), so the share link is not offered — the converter
+     itself keeps working on documents of any size. */
   const MAX_HASH_LEN = 2000;
 
   function boot(): void {
@@ -644,6 +658,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     const resultsBox = el<HTMLElement>(root, '#jy-results');
     const summaryEl = el<HTMLElement>(root, '#jy-summary');
     const shareBtn = el<HTMLButtonElement>(root, '#jy-share');
+    const shareNote = el<HTMLElement>(root, '#jy-share-note');
     const copyAllBtn = el<HTMLButtonElement>(root, '#jy-copy-all');
     const copyStatus = el<HTMLElement>(root, '#jy-copy-status');
     const dirY2jBtn = el<HTMLButtonElement>(root, '#jy-dir-y2j');
@@ -664,6 +679,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       !resultsBox ||
       !summaryEl ||
       !shareBtn ||
+      !shareNote ||
       !copyAllBtn ||
       !copyStatus ||
       !dirY2jBtn ||
@@ -696,8 +712,6 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     let lineNumbers: typeof import('@codemirror/view').lineNumbers;
     let highlightActiveLine: typeof import('@codemirror/view').highlightActiveLine;
     let defaultKeymap: typeof import('@codemirror/commands').defaultKeymap;
-    // Named `cmHistory`, not `history`: a bare `history` here would shadow
-    // `window.history`, which `writeHash` needs for replaceState.
     let cmHistory: typeof import('@codemirror/commands').history;
     let historyKeymap: typeof import('@codemirror/commands').historyKeymap;
     let indentWithTab: typeof import('@codemirror/commands').indentWithTab;
@@ -750,7 +764,6 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     let uiState: UiState = 'empty';
     let evalTimer: number | undefined;
     let errTimer: number | undefined;
-    let lastWrittenHash: string | null = null;
     let liveReady = false;
 
     const langCompartment = new Compartment();
@@ -887,9 +900,18 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       }
     }
 
+    /** Offer `link` under "Copy link", with the note on what it contains; '' hides both. */
+    function setShare(link: string, note: string): void {
+      shareBtn!.hidden = link === '';
+      shareBtn!.dataset.copy = link;
+      shareNote!.textContent = note;
+      shareNote!.hidden = note === '';
+      if (note) shareBtn!.setAttribute('aria-describedby', 'jy-share-note');
+      else shareBtn!.removeAttribute('aria-describedby');
+    }
+
     function hideActions(): void {
-      shareBtn!.hidden = true;
-      shareBtn!.dataset.copy = '';
+      setShare('', '');
       copyAllBtn!.hidden = true;
       copyAllBtn!.dataset.copy = '';
     }
@@ -922,7 +944,15 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       switchBtn!.hidden = false;
     }
 
-    /* ---- Deep link / share ---------------------------------------------- */
+    /* ---- Deep link / share ------------------------------------------------
+       The address bar is read once, at boot. The input is never written to it:
+       a link exists only as the payload of "Copy link". ---------------------- */
+
+    /** Opened from a link and then changed (text, direction or option): the address no longer fits. */
+    let openedAs = '';
+    function dropOldLink(): void {
+      if (location.hash.startsWith('#s=') && currentFragment() !== openedAs) createHashState('s').write(null);
+    }
 
     function currentFragment(): string {
       try {
@@ -934,23 +964,6 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
         });
       } catch {
         return '';
-      }
-    }
-
-    function writeHash(fragment: string | null): void {
-      const target = fragment ?? '';
-      if (target === lastWrittenHash) return;
-      // Safari throttles replaceState (~100 per 30s) and throws — never let
-      // that break typing.
-      try {
-        if (fragment) {
-          window.history.replaceState(null, '', fragment);
-        } else {
-          window.history.replaceState(null, '', location.pathname + location.search);
-        }
-        lastWrittenHash = target;
-      } catch {
-        /* ignore */
       }
     }
 
@@ -993,15 +1006,14 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       hideActions();
       setSummary('Could not convert', true);
       renderErrorState(message, extra, source === 'commit');
-      if (source !== 'seed') writeHash(null);
     }
 
     function evaluate(source: EvalSource): void {
       clearTimers();
+      if (source !== 'seed') dropOldLink();
       const text = view.state.doc.toString();
       if (text.trim().length === 0) {
         renderEmpty();
-        if (source !== 'seed') writeHash(null);
         return;
       }
 
@@ -1024,18 +1036,12 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
         copyAllBtn!.dataset.copy = result.output;
         const fragment = currentFragment();
         if (fragment.length > 0 && fragment.length <= MAX_HASH_LEN) {
-          shareBtn!.hidden = false;
-          shareBtn!.dataset.copy =
-            location.origin + location.pathname + location.search + fragment;
-          if (source !== 'seed') {
-            writeHash(fragment);
-            recordToolLastInput(SLUG, fragment);
-          }
+          setShare(location.origin + location.pathname + location.search + fragment, linkNote(text));
+          // The fragment is base64, so the check needs the text itself.
+          if (source !== 'seed' && !looksSecret(text)) recordToolLastInput(SLUG, fragment);
         } else {
           // Too long to be a dependable link: keep converting, drop the share.
-          shareBtn!.hidden = true;
-          shareBtn!.dataset.copy = '';
-          if (source !== 'seed') writeHash(null);
+          setShare('', '');
         }
         return;
       }
@@ -1060,7 +1066,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       errTimer = window.setTimeout(() => showError(message, extra, 'type'), ERROR_HOLD_MS);
     }
 
-    /* ---- Seed (before any listener fires, so nothing writes the hash) ---- */
+    /* ---- Seed (before any listener fires) -------------------------------- */
 
     const firstExample = examples[0];
     let seedText = firstExample?.input ?? '';
@@ -1087,7 +1093,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     }
 
     if (!fromHash) {
-      const restored = getRestoredLastInput(SLUG);
+      const restored = getRestoredLastInput(SLUG, (stored) => engine.decodeState(stored)?.text);
       if (restored) {
         try {
           const state = engine.decodeState(restored);
@@ -1253,8 +1259,9 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       },
     });
 
-    /* ---- First render: never writes the hash ---------------------------- */
+    /* ---- First render ---------------------------------------------------- */
 
+    openedAs = currentFragment();
     evaluate('seed');
     liveReady = true;
     requestAnimationFrame(() => view.requestMeasure());

@@ -1,4 +1,5 @@
 /** LLM Token Counter — pure engine. No DOM, no clock; the encoder is a parameter. */
+import { useFastMerge } from './merge';
 import type { Encoder, EncodingId, TokenCount, TokenSpan } from './types';
 
 /** The one place model families are named (as of October 2026, per OpenAI's tiktoken mapping). */
@@ -14,8 +15,13 @@ export const VIS_MAX_TOKENS = 2_000;
 const NO_SPECIAL = new Set<string>();
 
 export function countTokens(text: string, encoding: EncodingId, enc: Encoder): TokenCount {
+  useFastMerge(enc);
   // Empty disallowed set: '<|endoftext|>' typed as text is encoded as ordinary text, never throws.
-  const tokens = enc.encode(text, { disallowedSpecial: NO_SPECIAL });
+  const options = { disallowedSpecial: NO_SPECIAL };
+  const tokens: number[] = [];
+  for (const part of enc.encodeGenerator?.(text, options) ?? [enc.encode(text, options)]) {
+    for (const id of part) tokens.push(id);
+  }
 
   // decodeGenerator yields only when a character completes, so the ids pulled between two
   // yields are exactly the tokens behind that piece of text.

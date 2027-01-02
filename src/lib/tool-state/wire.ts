@@ -6,11 +6,8 @@
  * key's built value, a JSON encodeState, or — for tools with none — the raw
  * input text) as the stored value.
  *
- * Each function here is DOM-touching (localStorage / Intl.DateTimeFormat on
- * the runtime locale) and therefore untested under this project's node-
- * environment vitest config, matching every other storage-writing wrapper
- * in this codebase (see hash-state.ts) — the pure logic it calls into
- * (last-input.ts, snapshots.ts) IS tested directly.
+ * The pure logic lives in last-input.ts and snapshots.ts and is tested there;
+ * the snapshot bar's wiring is tested against DOM-shaped fakes (wire.test.ts).
  */
 import {
   LAST_INPUT_KEY,
@@ -18,12 +15,15 @@ import {
   serializeLastInputStore,
   recordLastInput,
   getLastInput,
+  forgetLastInput,
+  looksSecret,
 } from './last-input';
 import {
   SNAPSHOT_KEY,
   parseSnapshotStore,
   serializeSnapshotStore,
   addSnapshot,
+  isSnapshotTooLarge,
   removeSnapshotAt,
   snapshotsForSlug,
   type Snapshot,
@@ -46,9 +46,29 @@ function writeLastInputStore(store: ReturnType<typeof parseLastInputStore>): voi
   }
 }
 
-/** Call once during init, BEFORE seeding from an example — the restored value, or null. */
-export function getRestoredLastInput(slug: string): string | null {
-  return getLastInput(readLastInputStore(), slug);
+/**
+ * Call once during init, BEFORE seeding from an example — the restored value, or null.
+ *
+ * Earlier versions of the site stored some credentials they should have
+ * refused. Such a value is deleted here instead of restored. A tool that stores
+ * its input encoded passes `readPlain`, which returns the text inside.
+ */
+export function getRestoredLastInput(
+  slug: string,
+  readPlain?: (stored: string) => string | null | undefined,
+): string | null {
+  const store = readLastInputStore();
+  const value = getLastInput(store, slug);
+  if (value === null) return null;
+  let plain: string | null | undefined;
+  try {
+    plain = readPlain?.(value);
+  } catch {
+    /* not readable: the tool decides what to do with it */
+  }
+  if (!looksSecret(value) && !looksSecret(plain ?? '')) return value;
+  writeLastInputStore(forgetLastInput(store, slug));
+  return null;
 }
 
 /** Call after every successful, user-initiated evaluation, for tools with autoRestore enabled. */
@@ -66,25 +86,30 @@ function readSnapshotStore(): SnapshotStore {
   }
 }
 
-/** Evict-oldest-retry-once on quota, across ALL tools' snapshots (one shared cap). */
-function writeSnapshotStore(store: SnapshotStore): void {
+/** Store the blob and read it back: true only when the browser really kept it. */
+function storeSnapshots(store: SnapshotStore): boolean {
+  const raw = serializeSnapshotStore(store);
   try {
-    localStorage.setItem(SNAPSHOT_KEY, serializeSnapshotStore(store));
-    return;
+    localStorage.setItem(SNAPSHOT_KEY, raw);
+    return localStorage.getItem(SNAPSHOT_KEY) === raw;
   } catch {
-    /* fall through to the evict-and-retry path below */
+    return false;
   }
-  if (store.snapshots.length === 0) return;
+}
+
+/**
+ * Evict-oldest-retry-once on quota, across ALL tools' snapshots (one shared
+ * cap). The list is newest-first and the last of equal times goes, so the
+ * snapshot just added is never the one evicted. Returns whether it was stored.
+ */
+function writeSnapshotStore(store: SnapshotStore): boolean {
+  if (storeSnapshots(store)) return true;
+  if (store.snapshots.length < 2) return false;
   const oldestIndex = store.snapshots.reduce(
-    (oldest, s, i) => (s.at < store.snapshots[oldest].at ? i : oldest),
+    (oldest, s, i) => (s.at <= store.snapshots[oldest].at ? i : oldest),
     0,
   );
-  const trimmed = removeSnapshotAt(store, oldestIndex);
-  try {
-    localStorage.setItem(SNAPSHOT_KEY, serializeSnapshotStore(trimmed));
-  } catch {
-    /* give up silently — the save just doesn't persist this time */
-  }
+  return storeSnapshots(removeSnapshotAt(store, oldestIndex));
 }
 
 function formatSnapshotLabel(atIso: string): string {
@@ -124,6 +149,33 @@ export function wireSnapshotUI(opts: SnapshotUiOptions): void {
     placeholderLabel = 'Load a snapshot…',
     emptyLabel = 'No snapshots yet',
   } = opts;
+  const status = saveBtn.closest('[data-snapshot-bar]')?.querySelector('[data-snapshot-status]');
+  let statusTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Announce one line, then clear it so the same line is announced again next time. */
+  function announce(text: string, ms: number): void {
+    if (!status) return;
+    clearTimeout(statusTimer);
+    status.textContent = text;
+    statusTimer = setTimeout(() => {
+      status.textContent = '';
+    }, ms);
+  }
+
+  /**
+   * Show the outcome on the save button. `aria-disabled` rather than
+   * `disabled`: a disabled button drops the keyboard focus.
+   */
+  function showOnButton(label: string, statusText: string, ms: number): void {
+    const original = saveBtn.textContent;
+    saveBtn.textContent = label;
+    saveBtn.setAttribute('aria-disabled', 'true');
+    announce(statusText, ms);
+    setTimeout(() => {
+      saveBtn.textContent = original;
+      saveBtn.removeAttribute('aria-disabled');
+    }, ms);
+  }
 
   function currentSnapshots(): Snapshot[] {
     return snapshotsForSlug(readSnapshotStore(), slug);
@@ -152,45 +204,49 @@ export function wireSnapshotUI(opts: SnapshotUiOptions): void {
   }
 
   saveBtn.addEventListener('click', () => {
+    if (saveBtn.getAttribute('aria-disabled') === 'true') return;
     const value = getValue();
     if (!value) return;
+    if (isSnapshotTooLarge(value)) {
+      const text = 'Too large to save (limit 24 KB)';
+      showOnButton(text, text, 3000);
+      return;
+    }
     const store = readSnapshotStore();
     const next = addSnapshot(store, slug, value, new Date().toISOString());
-    if (next !== store) writeSnapshotStore(next);
-    renderOptions();
-    const original = saveBtn.textContent;
-    const originalDisabled = saveBtn.disabled;
-    saveBtn.textContent = savedLabel;
-    saveBtn.disabled = true;
-    setTimeout(() => {
-      saveBtn.textContent = original;
-      saveBtn.disabled = originalDisabled;
-    }, 1500);
+    if (next !== store && writeSnapshotStore(next)) {
+      renderOptions();
+      showOnButton(savedLabel, 'Snapshot saved.', 1500);
+    } else {
+      showOnButton('Not saved', 'Not saved: the browser refused to store it.', 3000);
+    }
   });
+
+  /** The chosen snapshot's place in this tool's list, or -1 for the first entry. */
+  const chosenIndex = (): number => (snapshotSelect.value === '' ? -1 : Number(snapshotSelect.value));
 
   snapshotSelect.addEventListener('change', () => {
     deleteBtn.hidden = !snapshotSelect.value;
-    const idx = Number(snapshotSelect.value);
-    if (!Number.isInteger(idx)) return;
-    const snap = currentSnapshots()[idx];
+    const snap = currentSnapshots()[chosenIndex()];
     if (snap) setValue(snap.value);
   });
 
   deleteBtn.addEventListener('click', () => {
-    const idx = Number(snapshotSelect.value);
-    if (!Number.isInteger(idx)) return;
     // Read the store ONCE and derive both the per-slug list and the global
     // index from that SAME instance — parseSnapshotStore() JSON.parses fresh
     // objects on every call, so comparing a snapshot read earlier against a
     // freshly re-read store's array via indexOf() would never match (always
     // a different object reference for identical content).
     const store = readSnapshotStore();
-    const target = snapshotsForSlug(store, slug)[idx];
+    const target = snapshotsForSlug(store, slug)[chosenIndex()];
     if (!target) return;
     const globalIndex = store.snapshots.indexOf(target);
     if (globalIndex === -1) return;
-    writeSnapshotStore(removeSnapshotAt(store, globalIndex));
+    if (!storeSnapshots(removeSnapshotAt(store, globalIndex))) return;
     renderOptions();
+    // The delete button has just been hidden, so the focus needs a new place.
+    saveBtn.focus();
+    announce('Snapshot deleted.', 3000);
   });
 
   renderOptions();

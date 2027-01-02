@@ -2,6 +2,7 @@
 title: "Pourquoi votre workflow GitHub Actions ne se déclenche pas"
 description: "Un nom de branche qui ne correspond pas, la sémantique ET de branches + paths, l'exigence du glob **, paths-ignore sur pull_request — et les correctifs."
 pubDate: 2026-06-07
+updatedDate: 2027-01-02
 tags: ["github-actions", "ci-cd", "debugging"]
 relatedTool:
   name: "Testeur d'expressions et de déclencheurs GitHub Actions"
@@ -38,11 +39,11 @@ Pourquoi c'est important : il n'y a aucun message d'erreur pour « aucun fichier
 `branches` et `tags` sont des motifs glob, et les règles de glob sont plus strictes que les globs du shell. Un `*` simple correspond à **un seul segment de chemin** — il s'arrête à `/`. Pour traverser les barres obliques, il vous faut `**`.
 
 ```yaml
-# BAD — '*' does not cross '/', so 'release/1.2' never matches
+# BAD — '*' does not cross '/', so 'feature/login' never matches
 on:
   push:
     branches:
-      - 'release/*'   # matches release/1.2 ... actually this IS fine
+      - 'release/*'   # fine: matches release/1.2
       - 'feature*'    # matches 'feature' and 'featureX' but NOT 'feature/login'
 ```
 
@@ -58,7 +59,7 @@ on:
       - main
 ```
 
-Les caractères glob que GitHub respecte : `*` (n'importe quels caractères sauf `/`), `**` (n'importe quels caractères y compris `/`), `?` (un caractère), `+` (un ou plusieurs du précédent), les plages de caractères `[]`, `!` en début de motif pour nier, et `\` pour échapper un caractère spécial (ainsi `\*` correspond à un astérisque littéral). L'ordre importe pour la négation — un `!pattern` ultérieur exclut des refs qu'un motif antérieur avait incluses.
+[Les caractères glob que GitHub respecte](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#filter-pattern-cheat-sheet) : `*` (n'importe quels caractères sauf `/`), `**` (n'importe quels caractères y compris `/`), `?` (zéro ou une fois le caractère précédent), `+` (un ou plusieurs du précédent), les plages de caractères `[]`, `!` en début de motif pour nier, et `\` pour échapper un caractère spécial (ainsi `\*` correspond à un astérisque littéral). L'ordre importe pour la négation — un `!pattern` ultérieur exclut des refs qu'un motif antérieur avait incluses.
 
 Pourquoi c'est important : le fait que `*` ne traverse pas `/` est responsable d'une part énorme des rapports « le filtre branches de github actions ne fonctionne pas ». Dans le doute, optez pour `**`.
 
@@ -79,7 +80,7 @@ on:
 
 Un push vers `main` qui ne touche que `README.md` **n'exécutera pas** ce workflow — la branche correspondait, mais aucun chemin ne correspondait, et les deux doivent être vrais. Les gens lisent ce bloc comme un OU et sont déconcertés quand des commits ne touchant que la documentation contournent la CI.
 
-Si vous voulez réellement « toujours sur les pushes vers main, plus n'importe quelle branche quand `src` change », ce sont deux ensembles de filtres distincts, que `on:` ne peut pas exprimer dans un seul bloc `push` — vous les répartissez sur plusieurs déclencheurs ou utilisez plutôt des conditions `if:` au niveau du job sur `github.ref`.
+Si vous voulez réellement « toujours sur les pushes vers main, plus n'importe quelle branche quand `src` change », ce sont deux ensembles de filtres distincts, que `on:` ne peut pas exprimer dans un seul bloc `push` — vous les répartissez sur plusieurs déclencheurs ou utilisez plutôt des conditions `if:` au niveau du job sur `github.ref`. Avec `${{ }}`, mettez toute la condition entre les accolades, sinon [le `if:` est toujours vrai](/fr/blog/github-actions-if-condition-always-true/).
 
 ```yaml
 # FIXED — be explicit that you want both conditions, or drop one
@@ -95,14 +96,17 @@ Pourquoi c'est important : la sémantique ET est documentée en une seule phrase
 
 ## 4. `paths` sans `branches` associé nécessite tout de même une vraie ref
 
-Un corollaire subtil : quand vous filtrez `on.push.paths` et voulez qu'il s'applique à toutes les branches, vous n'avez pas besoin de bloc `branches` du tout — l'omettre signifie « toutes les branches ». Mais dès l'instant où vous ajoutez `branches`, la règle nº 3 entre en jeu. Les gens ajoutent parfois `branches: ['**']` en pensant que c'est nécessaire pour que `paths` fonctionne ; ce n'est pas le cas, et l'ajouter ne change rien puisque `**` correspond de toute façon à chaque branche. Ce qu'il faut intégrer, c'est qu'un filtre absent signifie « tout correspond », et un filtre présent restreint.
+Un corollaire subtil : quand vous filtrez `on.push.paths` et voulez qu'il s'applique à toutes les branches, vous n'avez pas besoin de bloc `branches` du tout — l'omettre signifie « toutes les branches ». Mais dès l'instant où vous ajoutez `branches`, la règle nº 3 entre en jeu. Les gens ajoutent parfois `branches: ['**']` en pensant que c'est nécessaire pour que `paths` fonctionne ; ce n'est pas le cas. Pour les branches, cela ne change rien, puisque `**` correspond de toute façon à chaque branche, mais [cela bloque bel et bien les pushes de tags](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushbranchestagsbranches-ignoretags-ignore). Ce qu'il faut intégrer, c'est qu'un filtre absent signifie « tout correspond », et un filtre présent restreint.
 
 ```yaml
-# These behave identically: paths applies to every branch
+# paths applies to every branch
 on:
   push:
     paths: ['src/**']
-# vs
+```
+
+```yaml
+# the same for branches; this one ignores tags
 on:
   push:
     branches: ['**']
@@ -122,9 +126,9 @@ on:
       - '**.md'
 ```
 
-Deux autres pièges se cachent ici. Premièrement, les filtres de chemin sont évalués par rapport au **diff**, et GitHub n'inspecte que jusqu'à 300 fichiers modifiés (1 000 commits) — au-delà de cette limite, le filtrage de chemin abandonne et le workflow s'exécute (ou est évalué comme si le filtre était passé). Un force-push géant ou une fusion énorme peut déclencher un workflow que votre `paths-ignore` « aurait dû » sauter. Deuxièmement, vous ne pouvez pas mélanger `paths` et `paths-ignore` dans le même déclencheur ; choisissez-en un.
+Deux autres pièges se cachent ici. Premièrement, les filtres de chemin sont évalués par rapport au **diff**, et [GitHub compare au maximum 3 000 fichiers modifiés](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons). Si la seule correspondance vient après, le workflow ne s'exécute **pas**. Avec plus de 1 000 commits, ou quand le calcul du diff dépasse le temps imparti, il s'exécute toujours. Deuxièmement, vous ne pouvez pas mélanger `paths` et `paths-ignore` dans le même déclencheur ; choisissez-en un.
 
-Pourquoi c'est important : `paths-ignore` est une barrière tout-ou-rien sur le diff, et le plafond de 300 fichiers signifie que ce n'est pas une garantie absolue sur les grands changements.
+Pourquoi c'est important : `paths-ignore` est une barrière tout-ou-rien sur le diff, et ces limites font que ce n'est pas une garantie absolue sur les grands changements.
 
 ## 6. `pull_request`, les forks et `pull_request_target`
 
@@ -139,7 +143,7 @@ on:
       - 'release/**'
 ```
 
-Et `pull_request` provenant d'un fork est restreint : la PR d'un contributeur pour la première fois peut nécessiter une approbation manuelle avant qu'un quelconque workflow ne s'exécute, ce qui ressemble exactement à « ne s'est pas déclenché ». Si vous êtes passé à `pull_request_target` pour contourner les restrictions des forks, notez qu'il lit le workflow et les déclencheurs depuis la version du fichier de la branche de **base** — et qu'il comporte un véritable risque de sécurité, traité dans notre article [Les erreurs de sécurité GitHub Actions](/blog/github-actions-security-misconfigurations/).
+Et `pull_request` provenant d'un fork est restreint : la PR d'un contributeur pour la première fois peut nécessiter une approbation manuelle avant qu'un quelconque workflow ne s'exécute, ce qui ressemble exactement à « ne s'est pas déclenché ». Si vous êtes passé à `pull_request_target` pour contourner les restrictions des forks, notez qu'il utilise le fichier de workflow de la [branche **par défaut**](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target), que GitHub [le bloque désormais par défaut dans les dépôts publics concernés](https://github.blog/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/), et qu'il comporte un véritable risque de sécurité, traité dans notre article [Les erreurs de sécurité GitHub Actions](/fr/blog/github-actions-security-misconfigurations/).
 
 ## Un aide-mémoire de filtres à copier-coller
 
@@ -161,7 +165,7 @@ on:
       - '**.md'
 ```
 
-Référence rapide pour les caractères glob : `*` = n'importe quels caractères sauf `/`, `**` = n'importe quels caractères y compris `/`, `?` = un caractère, `+` = un ou plusieurs du précédent, `[a-z]` = plage, `!` en tête = négation, `\` = échappement.
+Référence rapide pour les caractères glob : `*` = n'importe quels caractères sauf `/`, `**` = n'importe quels caractères y compris `/`, `?` = zéro ou une fois le précédent, `+` = un ou plusieurs du précédent, `[a-z]` = plage, `!` en tête = négation, `\` = échappement.
 
 ## Arrêtez de deviner — rejouez votre événement
 

@@ -2,6 +2,7 @@
 title: "Alertmanager: por que meu alerta vai ao receiver errado?"
 description: "Alertas indo para o receiver errado, ou para nenhum? Depure o roteamento do Alertmanager: primeiro match vence, continue ausente, regex de matcher e catch-all."
 pubDate: 2026-06-18
+updatedDate: 2027-01-02
 tags: ["alertmanager","observability","alerting"]
 lang: pt-br
 translationOf: "debug-alertmanager-routing"
@@ -97,7 +98,7 @@ matchers:
 
 **Um label ausente é a string vazia.** O Alertmanager trata um label ausente no alerta como `""`, então `team=""` casa com um alerta que *não* tem o label `team`, e `team!=""` exige que ele esteja presente e não vazio. Se você escreve `match: { team: frontend }` mas o alerta nunca define um label `team`, o matcher compara `frontend` contra `""`, falha, e a rota é pulada — você cai através dela.
 
-**Operadores e aspas nas strings de `matchers:`.** A forma moderna `matchers:` aceita strings como `foo="bar"`, `foo=~"re"`, `foo!="x"` e `foo!~"re"`; o valor pode estar entre aspas ou sem elas. Os operadores de dois caracteres (`=~`, `!~`, `!=`) são reconhecidos antes do `=` simples, então `severity!="info"` é interpretado como um diferente-de. Erre as aspas — deixe uma aspa aberta, por exemplo — e o matcher fica inválido; um matcher inválido não pode se sustentar, então a rota é pulada.
+**Operadores e aspas nas strings de `matchers:`.** A forma moderna `matchers:` aceita strings como `foo="bar"`, `foo=~"re"`, `foo!="x"` e `foo!~"re"`; o valor pode estar entre aspas ou sem elas. Os operadores de dois caracteres (`=~`, `!~`, `!=`) são reconhecidos antes do `=` simples, então `severity!="info"` é interpretado como um diferente-de. Erre as aspas, por exemplo deixando uma aberta, e [o Alertmanager recusa o arquivo inteiro](https://github.com/prometheus/alertmanager/blob/main/pkg/labels/parse.go). O [`amtool check-config`](https://prometheus.io/docs/alerting/latest/configuration/) mostra o erro antes do reload.
 
 Aqui está uma rota com matcher que combina um regex com uma desigualdade:
 
@@ -134,7 +135,7 @@ routes:
     match: { service: database }
 ```
 
-`severity=~".*"` casa com qualquer alerta que tenha um label `severity` (ancorado, mas `.*` cobre o valor inteiro). É o primeiro irmão, então a varredura para por ali — `db-pager` é código morto. O time de banco de dados nunca é acionado.
+`severity=~".*"` casa com **todos** os alertas, mesmo um sem o label `severity`, porque [um label ausente conta como string vazia](https://prometheus.io/docs/alerting/latest/configuration/#inhibit_rule). É o primeiro irmão, então a varredura para por ali — `db-pager` é código morto. O time de banco de dados nunca é acionado.
 
 Há duas formas corretas de pensar sobre um catch-all. Ou coloque as suas rotas específicas primeiro e a ampla por último:
 
@@ -258,7 +259,7 @@ Se o que você quer são as regras, e não o conserto — as três formas de mat
 
 ## Encontre o receiver correspondente agora: um depurador de rotas do Alertmanager no navegador
 
-Quando a árvore tem mais do que alguns nós, percorra-a com o [Alertmanager Route Tester](/alertmanager-route-tester/) em vez de fazer isso de cabeça. Cole a sua árvore de rotas — um bloco `route:` isolado ou um `alertmanager.yml` completo, do qual apenas o bloco `route` é lido — e os labels do alerta de exemplo, um `key=value` por linha. Ele reproduz a semântica exatamente: primeiro-match-vence, fan-out com `continue: true`, regexes ancorados, label-ausente-como-string-vazia e herança de agrupamento.
+Quando a árvore tem mais do que alguns nós, percorra-a com o [Alertmanager Route Tester](/alertmanager-route-tester/) em vez de fazer isso de cabeça. Cole a sua árvore de rotas — um bloco `route:` isolado ou um `alertmanager.yml` completo: o tester percorre o bloco `route` dele e verifica se os receivers e os intervalos de tempo citados existem — e os labels do alerta de exemplo, um `key=value` por linha. Ele segue as mesmas regras: primeiro-match-vence, fan-out com `continue: true`, regexes ancorados, label-ausente-como-string-vazia e herança de agrupamento. Ele não aplica mute times (os horários em que uma rota não notifica), então também mostra uma rota que não está notificando agora.
 
 O que você recebe de volta é todo receiver que o alerta alcança, em ordem de avaliação, cada um com o seu breadcrumb de caminho de rota da raiz até o nó que casou, uma tag em qualquer match alcançado somente via `continue`, e o `group_by` efetivo após a herança. É um dry run do despacho — nenhuma notificação é enviada, nada é enviado para fora, e tudo roda no seu navegador, então você pode colar com segurança nomes internos de receivers e labels privados de times.
 

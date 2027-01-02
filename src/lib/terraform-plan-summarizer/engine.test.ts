@@ -1467,3 +1467,77 @@ describe('regression: `show -json` lists unchanged resources too', () => {
     expect(summarizePlan(TEXT_MIXED).stats.unchanged).toBe(0);
   });
 });
+
+describe('the "Plan:" line', () => {
+  it('reads a very long number in linear time and shortens it in the message', () => {
+    const plan = `Plan: ${'9'.repeat(80_000)} to add, 1 to change, 0 to destroy.`;
+    const started = performance.now();
+    const s = summarizePlan(plan);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(s.diagnostics.every((d) => d.message.length < 400)).toBe(true);
+    const bare = performance.now();
+    summarizePlan(`Plan: ${'9'.repeat(80_000)}`);
+    expect(performance.now() - bare).toBeLessThan(1_000);
+  }, 60_000);
+});
+
+describe('TF1: a resource that is imported and changed in the same plan', () => {
+  const plan = (verb: string, note: string, totals: string) =>
+    [
+      'Terraform will perform the following actions:',
+      '',
+      `  # aws_instance.a ${verb}`,
+      `  # ${note}`,
+      '  ~ resource "aws_instance" "a" {',
+      '    }',
+      '',
+      `Plan: ${totals}`,
+    ].join('\n');
+
+  it('TF1-1 counts the import and the change, as the "Plan:" line does', () => {
+    const s = summarizePlan(
+      plan('will be updated in-place', '(imported from "i-1")', '1 to import, 0 to add, 1 to change, 0 to destroy.'),
+    );
+    expect(s.reconciliation.status).toBe('match');
+    expect(s.totals.import).toBe(1);
+    expect(s.totals.change).toBe(1);
+    expect(s.changes[0].action).toBe('update');
+    expect(s.changes[0].imported).toBe(true);
+  });
+
+  it('TF1-2 reads the form without an id, and a replacement', () => {
+    const s = summarizePlan(
+      plan('must be replaced', '(will be imported first)', '1 to import, 1 to add, 0 to change, 1 to destroy.'),
+    );
+    expect(s.reconciliation.status).toBe('match');
+    expect(s.totals.import).toBe(1);
+  });
+
+  it('TF1-3 counts it in the JSON plan too', () => {
+    const s = summarizePlan(
+      JSON.stringify({
+        format_version: '1.2',
+        terraform_version: '1.17.3',
+        resource_changes: [
+          {
+            address: 'aws_instance.a',
+            mode: 'managed',
+            type: 'aws_instance',
+            name: 'a',
+            change: { actions: ['update'], importing: { id: 'i-1' } },
+          },
+        ],
+      }),
+    );
+    expect(s.totals.import).toBe(1);
+    expect(s.totals.change).toBe(1);
+  });
+
+  it('TF1-4 a plain import is still counted once', () => {
+    const s = summarizePlan(
+      plan('will be imported', '(4 unchanged attributes hidden)', '1 to import, 0 to add, 0 to change, 0 to destroy.'),
+    );
+    expect(s.reconciliation.status).toBe('match');
+    expect(s.totals.import).toBe(1);
+  });
+});

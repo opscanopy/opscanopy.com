@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { liveTools } from '../../data/tools';
 import { matchPalette, type PaletteItem } from './match';
 
 const item = (over: Partial<PaletteItem> & { id: string }): PaletteItem => ({
@@ -12,11 +13,11 @@ const item = (over: Partial<PaletteItem> & { id: string }): PaletteItem => ({
 describe('matchPalette — match-type tiers', () => {
   it('ranks a prefix match above a word-boundary match above a subsequence match', () => {
     const items = [
-      item({ id: 'sub', name: 'vertical alignment' }), // "cal" is scattered inside "verti-cal", not a word prefix
-      item({ id: 'word', name: 'ip calculator' }), // "cal" starts the second word
-      item({ id: 'prefix', name: 'calculator suite' }), // "cal" is a true prefix
+      item({ id: 'sub', name: 'vertical cache' }), // "calc" is scattered over "verti-cal c-ache", not a word prefix
+      item({ id: 'word', name: 'ip calculator' }), // "calc" starts the second word
+      item({ id: 'prefix', name: 'calculator suite' }), // "calc" is a true prefix
     ];
-    const ranked = matchPalette(items, 'cal').map((m) => m.id);
+    const ranked = matchPalette(items, 'calc').map((m) => m.id);
     expect(ranked).toEqual(['prefix', 'word', 'sub']);
   });
 
@@ -29,6 +30,52 @@ describe('matchPalette — match-type tiers', () => {
     const items = [item({ id: 'a', name: 'JWT Decoder' })];
     expect(matchPalette(items, 'JWT').map((m) => m.id)).toEqual(['a']);
     expect(matchPalette(items, 'jwt').map((m) => m.id)).toEqual(['a']);
+  });
+});
+
+describe('matchPalette — loose letter matching', () => {
+  it('needs at least four typed letters; spaces do not count', () => {
+    const items = [item({ id: 'a', name: 'GitHub Actions Validator' })];
+    expect(matchPalette(items, 'gha')).toEqual([]);
+    expect(matchPalette(items, 'g a v')).toEqual([]);
+    expect(matchPalette(items, 'ghac').map((m) => m.id)).toEqual(['a']);
+  });
+
+  it('reads names only, never keywords, tagline or category', () => {
+    const letters = 'p.a.s.s.w.o.r.d';
+    const items = [
+      item({ id: 'keywords', keywords: [letters] }),
+      item({ id: 'tagline', tagline: letters }),
+      item({ id: 'category', category: letters }),
+    ];
+    expect(matchPalette(items, 'password')).toEqual([]);
+  });
+
+  // The real registry: a wrong tool is worse than no tool, because "no tool"
+  // leads to the search of the whole site.
+  const registry: PaletteItem[] = liveTools.map((t) => ({
+    id: t.slug,
+    name: t.name,
+    keywords: t.keywords,
+    tagline: t.tagline,
+    category: t.category,
+  }));
+  const find = (query: string) => matchPalette(registry, query).map((m) => m.id);
+
+  it.each(['password', 'csr', 'tls', 'podman', 'helm'])('finds no tool for "%s"', (query) => {
+    expect(find(query)).toEqual([]);
+  });
+
+  it('still finds the Actions tools for "ghact"', () => {
+    expect(find('ghact').sort()).toEqual(['github-actions-expression-tester', 'github-actions-validator']);
+  });
+
+  it.each([
+    ['jwt', 'jwt-decoder'],
+    ['subnet', 'subnet-calculator'],
+    ['crontab', 'cron-expression-tester'],
+  ])('puts the same tool first for "%s" as before', (query, slug) => {
+    expect(find(query)[0]).toBe(slug);
   });
 });
 

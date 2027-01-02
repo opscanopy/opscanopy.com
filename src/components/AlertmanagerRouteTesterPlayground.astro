@@ -133,7 +133,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       prefix="amr"
       label="Matched receivers"
       summary={seedSummary}
-      summaryClass="whitespace-nowrap"
       split
     >
       <Fragment slot="actions">
@@ -478,6 +477,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
   import type { EditorView } from '@codemirror/view';
   import { base64UrlEncode, base64UrlDecode } from '../lib/codec';
   import { getRestoredLastInput, recordToolLastInput, wireSnapshotUI } from '../lib/tool-state/wire';
+  import { createEvalRunner } from '../lib/eval-worker/runner';
   import { wireCopyButtons } from '../lib/playground-kit/copy';
   import { syncChipsByIndex, CHIP_SELECTOR } from '../lib/playground-kit/chips';
   import { LOADING_HTML, errorHtml, resultHtml, resultSummaryText } from '../lib/alertmanager-route-tester/render';
@@ -492,9 +492,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
   // loaded via dynamic import inside init() so its runtime code-splits into
   // its own chunk instead of shipping in the page's initial JS.
 
-  type EngineModule = {
-    matchRoute: (configYaml: string, alertLabelsInput: string) => MatchRouteResult | Promise<MatchRouteResult>;
-  };
   type ExampleRaw = Record<string, unknown>;
   type Example = { id: string; label: string; config: string; labels: string };
 
@@ -599,6 +596,19 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     return { config, labels };
   }
 
+  /**
+   * The address never takes the pasted text; only "Copy link" makes a link. A
+   * page opened from one drops it as soon as the text is no longer the linked one.
+   */
+  function dropLink(): void {
+    if (!/[#&]amr[cl]=/.test(window.location.hash)) return;
+    try {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    } catch {
+      /* Safari limits replaceState; the next change tries again */
+    }
+  }
+
   /* ---- Instance init -------------------------------------------------------- */
 
   async function init(root: HTMLElement): Promise<void> {
@@ -636,15 +646,13 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     wireCopyButtons(root, { status: copyStatus });
     shareBtn.title = 'This link encodes your route config and labels — review before sharing';
 
-    // Lazily load CodeMirror + the plate theme + the engine + examples (kept
+    // Lazily load CodeMirror + the plate theme + the examples (kept
     // out of the initial path so the CM runtime code-splits into its own chunk).
-    let engine: EngineModule;
     let examples: Example[] = [];
     let makeEditor: (host: HTMLElement, doc: string, label: string) => EditorView;
     let setEditorDoc: (view: EditorView, doc: string) => void;
     try {
       const [
-        engineMod,
         examplesMod,
         { EditorState },
         { EditorView, keymap, lineNumbers, highlightActiveLine },
@@ -652,7 +660,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         { yaml },
         { plate },
       ] = await Promise.all([
-        import('../lib/alertmanager-route-tester/engine'),
         import('../lib/alertmanager-route-tester/examples'),
         import('@codemirror/state'),
         import('@codemirror/view'),
@@ -660,7 +667,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         import('@codemirror/lang-yaml'),
         import('../lib/playground-kit/cm-theme'),
       ]);
-      engine = engineMod as unknown as EngineModule;
       examples = normaliseExamples((examplesMod as { examples?: unknown }).examples);
 
       // Size only (the plate theme owns colour; global.css owns the focus
@@ -707,7 +713,9 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
             ]),
             // Live eval: re-walk the route tree once the documents settle.
             EditorView.updateListener.of((u) => {
-              if (u.docChanged) scheduleLive();
+              if (!u.docChanged) return;
+              dropLink();
+              scheduleLive();
             }),
           ],
         });
@@ -727,8 +735,8 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     }
 
     // Seed priority: a shared-state URL > restored last input > the first example.
-    // Neither path counts as a user-initiated evaluation — only a deliberate
-    // run writes the hash, and only the visitor's own edits record a last input.
+    // Neither path counts as a user-initiated evaluation: only the visitor's own
+    // edits record a last input.
     const seedExample = examples[0] ?? { id: 'example', label: 'Example', config: '', labels: '' };
     let seedConfig = seedExample.config;
     let seedLabels = seedExample.labels;
@@ -755,7 +763,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
     /* ---- Live evaluation ---------------------------------------------------
      * ~220ms after either document settles the route tree is re-walked
-     * quietly (no spinner, no loading flash, no hash write). Calm errors: a
+     * quietly (no spinner, no loading flash). Calm errors: a
      * live run that fails to parse holds the previous panel and reveals the
      * error only after ~600ms of idle in total.                             */
     const LIVE_DEBOUNCE_MS = 220;
@@ -819,10 +827,15 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       shareBtn.dataset.copy = cfg === null ? '' : `${window.location.href.split('#')[0]}${encodeShare(cfg, lbl)}`;
     }
 
+    // Evaluation runs in a worker with a time limit (src/lib/eval-worker/).
+    const evaluator = createEvalRunner<[string, string], MatchRouteResult>({
+      spawn: () => new Worker(new URL('../lib/eval-worker/alertmanager.worker.ts', import.meta.url), { type: 'module' }),
+      fallback: async (a, b) => (await import('../lib/alertmanager-route-tester/engine')).matchRoute(a, b),
+    });
+
     // Run — non-blocking. A deliberate run shows the loading state and a
-    // spinner in Run now; a live (debounced) or seed run is quiet. Only a
-    // deliberate run rewrites the address bar; the seed never records a last
-    // input (it is not something the visitor typed).
+    // spinner in Run now; a live (debounced) or seed run is quiet. The seed never
+    // records a last input (it is not something the visitor typed).
     type RunOpts = { live?: boolean; showErrors?: boolean; seed?: boolean };
     let running = false;
     let rerun: RunOpts | null = null;
@@ -837,6 +850,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       const quiet = live || seeded;
       if (running) {
         rerun = opts;
+        evaluator.cancel(); // the newer input replaces the running one
         return;
       }
       running = true;
@@ -873,7 +887,8 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       try {
         const cfg = configView.state.doc.toString();
         const lbl = labelsView.state.doc.toString();
-        const result = await Promise.resolve(engine.matchRoute(cfg, lbl));
+        const result = await evaluator.run(cfg, lbl);
+        if (result === null) return; // replaced by a newer input
         const failed = !result || result.ok === false || Boolean(result.error);
         if (live && failed && opts.showErrors !== true) {
           // Hold the last good panel; reveal the error only after a longer idle.
@@ -882,13 +897,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         } else {
           renderResults(resultsBox!, summaryEl!, result);
           setShare(failed ? null : cfg, lbl);
-          if (!quiet) {
-            try {
-              window.history.replaceState(null, '', encodeShare(cfg, lbl));
-            } catch {
-              /* non-fatal: sharing just won't update */
-            }
-          }
         }
         if (!seeded && !failed) recordToolLastInput(SLUG, JSON.stringify({ config: cfg, labels: lbl }));
       } catch (err) {

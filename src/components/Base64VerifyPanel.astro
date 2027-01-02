@@ -9,7 +9,7 @@
  * (playground-internal UI is English everywhere, by contract).
  *
  * Reads the text currently in the sibling playground's #b64-input, the
- * active direction from #b64-mode (the .is-active button's data-mode) and
+ * active direction from #b64-mode (the pressed button's data-mode) and
  * the #b64-urlsafe checkbox (no duplicate fields) and checks a single
  * claimed output via ../lib/base64-codec/verify (lazy-imported in the boot
  * closure). Never writes to the URL hash (V1 has no shareable verify state).
@@ -180,6 +180,7 @@
   import { escapeHtml } from '../lib/escape-html';
   import { copyTextToClipboard } from '../lib/clipboard';
   import { safeGtag } from '../lib/gtag';
+  import { mustNotStore } from '../lib/base64-codec/guard';
 
   type ClaimVerdict = 'match' | 'mismatch' | 'unreadable';
   interface ClaimCheck {
@@ -255,7 +256,7 @@
     }
 
     function currentMode(): Mode {
-      const active = document.querySelector<HTMLButtonElement>('#b64-mode .b64-seg__btn.is-active');
+      const active = document.querySelector<HTMLButtonElement>('#b64-mode [aria-pressed="true"]');
       return active?.dataset.mode === 'decode' ? 'decode' : 'encode';
     }
 
@@ -328,6 +329,13 @@
         return;
       }
       const mode = currentMode();
+      if (mustNotStore(mode, input)) {
+        rowsEl!.innerHTML = '';
+        emptyEl!.hidden = false;
+        emptyEl!.textContent = 'Not available for a whole Secret.';
+        resultsEl!.hidden = true;
+        return;
+      }
       const urlSafe = currentUrlSafe();
       const claims = currentClaims();
       let mod: EngineModule;
@@ -374,7 +382,7 @@
       if ((e.target as HTMLElement | null)?.id === 'b64-input') scheduleVerify();
     });
     document.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement | null)?.closest('#b64-mode .b64-seg__btn')) scheduleVerify();
+      if ((e.target as HTMLElement | null)?.closest('.b64-pg button')) scheduleVerify();
     });
     document.addEventListener('change', (e) => {
       if ((e.target as HTMLElement | null)?.id === 'b64-urlsafe') scheduleVerify();
@@ -389,7 +397,7 @@
       const modeBtn = document.querySelector<HTMLButtonElement>(
         `#b64-mode .b64-seg__btn[data-mode="${SAMPLE.mode}"]`
       );
-      if (modeBtn && !modeBtn.classList.contains('is-active')) modeBtn.click();
+      if (modeBtn && modeBtn.getAttribute('aria-pressed') !== 'true') modeBtn.click();
       const urlSafeBox = document.querySelector<HTMLInputElement>('#b64-urlsafe');
       if (urlSafeBox) {
         urlSafeBox.checked = SAMPLE.urlSafe;

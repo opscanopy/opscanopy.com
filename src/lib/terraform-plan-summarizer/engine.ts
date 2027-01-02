@@ -146,14 +146,16 @@ function tally(changes: ResourceChange[]): PlanCounts {
 /**
  * Terraform's accounting, and the whole reason the reconciliation works: a
  * replacement is counted ONCE as an add and ONCE as a destroy on the "Plan:"
- * line. Reads, moves and no-ops appear in none of the three.
+ * line. Reads, moves and no-ops appear in none of the three. An import can come
+ * together with an update or a replacement, so it is counted from the flag, not
+ * from the action.
  */
-function toTotals(counts: PlanCounts): PlanTotals {
+function toTotals(counts: PlanCounts, changes: ResourceChange[]): PlanTotals {
   return {
     add: counts.create + counts.replace,
     change: counts.update,
     destroy: counts.destroy + counts.replace,
-    import: counts.import,
+    import: changes.filter((change) => change.imported).length,
     forget: counts.forget,
   };
 }
@@ -434,7 +436,7 @@ export function summarizePlan(input: string, options: SummarizeOptions = {}): Pl
     const highRisk = changes.filter((change) => change.risk !== null);
 
     const counts = tally(changes);
-    const totals = toTotals(counts);
+    const totals = toTotals(counts, changes);
     const hasResources = changes.length > 0;
     const hasOutputs = outputChanges.length > 0;
     const hasReportedFigures =

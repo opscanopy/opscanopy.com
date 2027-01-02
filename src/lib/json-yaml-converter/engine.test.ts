@@ -702,3 +702,227 @@ describe('review fixes', () => {
     expect(r.diagnostics.every((d) => d.severity === 'error')).toBe(true);
   });
 });
+
+/* ────────────────────────────────────────────────────────────────────────── *
+ *  JY1, JY2 and the sentence other parsers print
+ *  (docs/plans/growth-2027-01/spec-containers-names.md, sections 1.5 and 5)
+ * ────────────────────────────────────────────────────────────────────────── */
+
+describe('JY1: a word that is not JSON, deep in the file', () => {
+  const file = (value: string) => `{\n  "name": "api",\n  "port": 8080,\n  "debug": ${value}\n}`;
+
+  it.each([
+    ['True', '"True" is not valid JSON at line 4, column 12. Write true.'],
+    ['FALSE', '"FALSE" is not valid JSON at line 4, column 12. Write false.'],
+    ['None', '"None" is not valid JSON at line 4, column 12. Write null.'],
+    ['undefined', '"undefined" is not valid JSON at line 4, column 12. Write null.'],
+    ['NaN', '"NaN" is not valid JSON at line 4, column 12. JSON has no such number: write null, or a string.'],
+    ['api', '"api" is not valid JSON at line 4, column 12. Text needs double quotes.'],
+    [
+      '“x”',
+      'Curly quotes are not valid in JSON at line 4, column 12. JSON strings must use straight double quotes (").',
+    ],
+  ])('JY1 names %s and its place', (value, message) => {
+    const r = j2y(file(value));
+    expect(r.ok).toBe(false);
+    expect(r.diagnostics).toEqual([
+      { id: 'json-parse-error', severity: 'error', line: 4, column: 12, message },
+    ]);
+  });
+});
+
+it('JY1 does not blame a right word in a wrong place', () => {
+  expect(said(j2y('{"a": [1\n true]}'))).toBe('Unexpected "t" at line 2, column 2. This is not valid JSON.');
+});
+
+describe('JY2: templates in the YAML converter', () => {
+  const T1 = (p: string, line: number, column: number) =>
+    `${p} is a template placeholder, not YAML — at line ${line}, column ${column}. Render the template first ` +
+    '(for a Helm chart: helm template), or put the whole value in single quotes to keep the placeholder as text.';
+  const T2 = (p: string, line: number, column: number) =>
+    `${p} is a line of a template, not YAML — at line ${line}, column ${column}. Render the template first ` +
+    '(for a Helm chart: helm template) and paste the result.';
+
+  it.each([
+    ['JY2-1', 'image: {{ .Values.image }}', T1('{{ .Values.image }}', 1, 8), 1, 8],
+    ['JY2-4', 'image: {{ .Values.image }}:{{ .Values.tag }}', T1('{{ .Values.image }}', 1, 8), 1, 8],
+    ['JY2-5', 'msg: {{ "a" | upper }}', T1('{{ "a" | upper }}', 1, 6), 1, 6],
+    ['JY2-6', 'a: 1\n{{- if .Values.on }}\nb: 2\n{{- end }}', T2('{{- if .Values.on }}', 2, 1), 2, 1],
+    [
+      'JY2-7',
+      'spec:\n  {{- toYaml .Values.r | nindent 2 }}',
+      T2('{{- toYaml .Values.r | nindent 2 }}', 2, 3),
+      2,
+      3,
+    ],
+    ['JY2-8', '- hosts: all\n  vars:\n    dir: {{ base }}/app', T1('{{ base }}', 3, 10), 3, 10],
+    ['JY2-10', '{% if x %}\na: 1\n{% endif %}', T2('{% if x %}', 1, 1), 1, 1],
+    ['JY2-11', '- {{ item }}', T1('{{ item }}', 1, 3), 1, 3],
+    ['JY2-12', '{{ .Values.key }}: value', T1('{{ .Values.key }}', 1, 1), 1, 1],
+    ['JY2-20', "# don't touch\nimage: {{ x }}", T1('{{ x }}', 2, 8), 2, 8],
+    ['a quoted key', '"image": {{ x }}', T1('{{ x }}', 1, 10), 1, 10],
+    ['Windows line ends', 'a: 1\r\nimage: {{ x }}\r\nb: 2\r\n', T1('{{ x }}', 2, 8), 2, 8],
+    [
+      'a placeholder longer than 40 characters',
+      `a: {{ ${'x'.repeat(60)} }}`,
+      T1(`{{ ${'x'.repeat(36)}…`, 1, 4),
+      1,
+      4,
+    ],
+  ])('%s is reported as a placeholder', (_id, input, message, line, column) => {
+    const r = y2j(input);
+    expect(r.ok).toBe(false);
+    expect(r.diagnostics).toEqual([
+      { id: 'yaml-template-placeholder', severity: 'error', line, column, message },
+    ]);
+  });
+
+  it.each([
+    ['JY2-2', "image: '{{ .Values.image }}'", { image: '{{ .Values.image }}' }],
+    ['JY2-3', 'image: "{{ .Values.image }}"', { image: '{{ .Values.image }}' }],
+    ['JY2-9', 'dir: "{{ base }}/app"', { dir: '{{ base }}/app' }],
+    ['JY2-13', 'labels: { a: b }', { labels: { a: 'b' } }],
+    ['JY2-14', 'labels: {a: {b: c}}', { labels: { a: { b: 'c' } } }],
+    ['JY2-16', 'image: repo/{{ .Values.name }}:1.0', { image: 'repo/{{ .Values.name }}:1.0' }],
+    ['JY2-17', 'if: ${{ github.ref }}', { if: '${{ github.ref }}' }],
+    ['a key of that name', "'[object Object]': 1", { '[object Object]': 1 }],
+  ])('%s is converted without a message', (_id, input, value) => {
+    const r = y2j(input);
+    expect(r.ok).toBe(true);
+    expect(JSON.parse(r.output)).toEqual(value);
+    expect(r.diagnostics).toEqual([]);
+  });
+
+  it('JY2-15 warns when a mapping is a key, and keeps the result', () => {
+    const r = y2j('x: {{ a: b }: c}');
+    expect(JSON.parse(r.output)).toEqual({ x: { '[object Object]': 'c' } });
+    expect(ids(r)).toEqual(['complex-key-flattened']);
+  });
+
+  it('JY2-18 and JY2-19 keep an error that stands before the placeholder, or after block text', () => {
+    const block = y2j('run: |\n  {{ x }}\nb: c: d');
+    expect(block.diagnostics[0]).toMatchObject({ id: 'yaml-parse-error', line: 3 });
+    const earlier = y2j('a: b: c\nimage: {{ .Values.image }}');
+    expect(earlier.diagnostics[0]).toMatchObject({ id: 'yaml-parse-error', line: 1 });
+  });
+
+  it('reads a long line in linear time', () => {
+    const started = performance.now();
+    for (const text of ['a: ' + '{{ '.repeat(30_000), 'a: ' + ': '.repeat(50_000), ' '.repeat(100_000) + ': {{', '- '.repeat(1_000) + '{{']) {
+      y2j(text);
+    }
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+});
+
+describe('the sentence other parsers print', () => {
+  const SENTENCE = '\nOther parsers say "mapping values are not allowed in this context".';
+
+  // PyYAML 6.0.3, its C library, kubectl 1.36 and Docker Compose print it for
+  // each of these, at the same line and column.
+  it.each([
+    ['name: api\ndescription: Deploy: prod\n', 2, 20],
+    ['steps:\n  - name: Deploy: prod\n', 2, 17],
+    ['message: Error: file not found\n', 1, 15],
+    ['title: Note:\n', 1, 12],
+    ['a: 1 b: 2\n', 1, 7],
+    ['name: api\n  port: 8080\n', 2, 7],
+    ['metadata:\n  name: api\n    labels:\n      app: api\n', 3, 11],
+    ['services:\n  web:\n    image: nginx\n      ports:\n        - 80:80\n', 4, 12],
+    ['description: first line\n  second: line\n', 2, 9],
+    ['spec\n  replicas: 2\n', 2, 11],
+    ['name:api\nport: 8080\n', 2, 5],
+    ['server:\n  host:localhost\n  port: 8080\n', 3, 7],
+    ['- - z\n    - {a: b}\n', 2, 9],
+  ])('stands under our own words for %j', (input, line, column) => {
+    const [d] = y2j(input).diagnostics;
+    expect(d).toMatchObject({ id: 'yaml-parse-error', line, column });
+    expect(d.message.endsWith(SENTENCE)).toBe(true);
+    expect(d.message.startsWith('\n')).toBe(false);
+  });
+
+  // For these they print something else, so the sentence would be wrong.
+  it.each([
+    'server:\n\tport: 8080\n',
+    'user: @alice\n',
+    'cmd: `date`\n',
+    'ports:\n  - 80\n  name: x\n',
+    'cmd: "echo" hi\n',
+    '- a: 1\n b: 2\n',
+    'key: value\n# note\n  other: 1\n',
+    'image: {{ .Values.image }}\n',
+    'a: 1\na: 2\n',
+    'a: [1, 2\n',
+  ])('is left out for %j', (input) => {
+    const r = y2j(input);
+    expect(r.ok).toBe(false);
+    expect(said(r)).not.toContain('Other parsers');
+  });
+});
+
+describe('a single backslash in JSON text', () => {
+  it.each([
+    ['{"p":"C:\\xampp\\new"}', '\\x', 1, 9],
+    ['{\n  "a": 1,\n  "p": "\\.conf"\n}', '\\.', 3, 9],
+    ['{"C:\\dir": 1}', '\\d', 1, 5],
+    ['{"re": "a\\,b"}', '\\,', 1, 10],
+  ])('%j', (source, pair, line, column) => {
+    const r = j2y(source);
+    expect(r.diagnostics).toEqual([
+      {
+        id: 'json-parse-error',
+        severity: 'error',
+        line,
+        column,
+        message:
+          `The backslash in "${pair}" at line ${line}, column ${column} has to be doubled. ` +
+          'JSON text needs \\\\ for every backslash, also before b, f, n, r and t.',
+      },
+    ]);
+  });
+
+  it('\\u without four hex digits', () => {
+    const r = j2y('{"p":"C:\\users"}');
+    expect(said(r)).toBe(
+      'The backslash in "\\u" at line 1, column 9 has to be doubled, unless \\u starts a character code: ' +
+        'then four hex digits must follow.',
+    );
+  });
+
+  it("\\' is not an escape in JSON", () => {
+    expect(said(j2y('{"p":"it\\\'s"}'))).toBe(
+      'The backslash in "\\\'" at line 1, column 9 has to go. JSON does not escape a single quote.',
+    );
+  });
+
+  it('a right escape is left alone', () => {
+    expect(j2y('{"p":"C:\\\\xampp\\n\\u0041"}').ok).toBe(true);
+    expect(said(j2y('{"p":"C:\\\\x", "q": nope}'))).toMatch(/^"nope" is not valid JSON/);
+  });
+});
+
+describe('a key named __proto__ is kept', () => {
+  // Written with a plain assignment, this key set the prototype of the copy
+  // and vanished from the output without a word.
+  it('JSON to YAML', () => {
+    const r = j2y('{"a":1,"__proto__":{"b":2},"c":3}');
+    expect(r.ok).toBe(true);
+    expect(r.output).toBe('a: 1\n__proto__:\n  b: 2\nc: 3\n');
+  });
+
+  it('YAML to JSON', () => {
+    const r = y2j('a: 1\n__proto__:\n  b: 2\nc: 3\n');
+    expect(r.ok).toBe(true);
+    expect(r.output).toBe('{\n  "a": 1,\n  "__proto__": {\n    "b": 2\n  },\n  "c": 3\n}');
+  });
+
+  it('with sorted keys, and nested', () => {
+    const r = y2j('z:\n  __proto__: 1\n  a: 2\n', { sortKeys: true });
+    expect(r.output).toBe('{\n  "z": {\n    "__proto__": 1,\n    "a": 2\n  }\n}');
+  });
+
+  it('leaves every other object alone', () => {
+    j2y('{"__proto__":{"leaked":true}}');
+    expect(({} as Record<string, unknown>).leaked).toBeUndefined();
+  });
+});

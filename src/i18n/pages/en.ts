@@ -34,7 +34,7 @@ export interface PageDoc {
   /** ISO date for the "last updated" line; omit to hide it. */
   updated?: string;
   sections: PageSection[];
-  /** Optional call-to-action links (Contact page). */
+  /** Optional call-to-action links, a row of buttons at the end of the page. */
   links?: PageLink[];
 }
 
@@ -70,6 +70,8 @@ export interface PagesContent {
 }
 
 const UPDATED = '2026-08-03';
+/** Privacy and security pages, revised separately from the terms. */
+const UPDATED_PRIVACY = '2027-01-02';
 
 const en: PagesContent = {
   ui: {
@@ -96,7 +98,7 @@ const en: PagesContent = {
     eyebrow: 'Privacy',
     heading: 'Your data never leaves your device.',
     lead: 'OpsCanopy is built privacy-first. Every tool runs entirely in your browser — there is no server to receive your input, no account to create, and nothing to upload. This policy explains exactly what that means.',
-    updated: UPDATED,
+    updated: UPDATED_PRIVACY,
     sections: [
       {
         heading: 'The short version',
@@ -132,9 +134,12 @@ const en: PagesContent = {
           'oc-roadmap-… (one key per learning roadmap) — which topics you have checked off on that roadmap.',
           'oc-guide-…-pos (one key per guide) — your last reading position in that guide.',
           'oc-tools-v1 — tools you have pinned, and the last few you have used, so the "Jump back in" and "Your tools" shelves can show them.',
-          'oc-last-v1 — the last input you typed into a tool, restored automatically the next time you open that same tool. Never used on the five tools whose input is normally a secret — JWT Decoder, Hash Generator, Base64 Encoder/Decoder, the Env Example Checker, and the Certificate Decoder. On every other tool, a value that looks like a credential — a private key block, an API token, a JWT, or a password inside a URL — is refused before it is written, so a secret pasted somewhere unexpected is still not kept.',
-          'oc-snap-v1 — snapshots you explicitly chose to keep with a "Save snapshot" button, so you can return to that exact input later. Available on every tool, including the five above, since saving one is your own deliberate action.',
+          'oc-cron-tz — the time zone you chose in the cron expression tester.',
+          'oc-tests-v1 — your progress in the practice tests: for each test your best score, the number of attempts and the date of the last one.',
+          'oc-last-v1 — the last input you typed into a tool, restored automatically the next time you open that same tool. Never used on the five tools whose input is normally a secret — JWT Decoder, Hash Generator, Base64 Encoder/Decoder, the Env Example Checker, and the Certificate Decoder. On every other tool, a value that looks like a credential — a private key block, an API token, a JWT, or a password inside a URL — is refused before it is written, so a secret pasted somewhere unexpected is still not kept. The Docker Run to Compose converter also stores nothing when it warns that a link would contain a secret, and then removes the command it kept before.',
+          'oc-snap-v1 — snapshots you explicitly chose to keep with a "Save snapshot" button, so you can return to that exact input later. Available on every tool, including the five above, since saving one is your own deliberate action. The Base64 tool does not save a whole Kubernetes Secret, and the Docker Run to Compose converter does not save a command while it shows its note about a secret.',
           'oc-handoff-v1 — a one-time handoff when you follow a "Decode as JWT" or similar link between two tools. It lives in this tab only (sessionStorage, not localStorage) and is deleted the instant the destination tool reads it — never carried in the page URL, so it never ends up in your browsing history.',
+          'The pages and files you open are also kept as copies in your browser’s cache, so that they open without a connection. A page is stored under its plain address, without your input or your search words.',
           'Clearing your browser’s site data removes all of these. Mission 90 progress can survive a clear via the backup file or code from the Mission 90 hub.',
         ],
       },
@@ -240,7 +245,7 @@ const en: PagesContent = {
     eyebrow: 'Security',
     heading: 'What protects the things you paste.',
     lead: 'Every tool here runs in your own browser. This page explains what that actually buys you, what it does not, and how to check any of it yourself rather than taking our word for it.',
-    updated: UPDATED,
+    updated: UPDATED_PRIVACY,
     sections: [
       {
         heading: 'The architecture IS the guarantee',
@@ -268,7 +273,7 @@ const en: PagesContent = {
         heading: 'What this does NOT protect you from',
         body: [
           'A browser extension with permission to read pages can read what you paste here, exactly as it can on any site. So can anyone with access to your unlocked machine, or malware on it. Running in your browser removes us from the picture; it does not remove everything else that is already there.',
-          'Nothing here vouches for the things you paste. A certificate this tool says is valid can still be a certificate you should not trust, and a workflow this tool reports as clean can still be wrong in ways it does not check — each tool page lists what it deliberately does not look at.',
+          'Nothing here vouches for the things you paste. A certificate this tool says is valid can still be a certificate you should not trust, and a workflow this tool reports as clean can still be wrong in ways it does not check — many tool pages list what they deliberately do not look at.',
           'And be careful about the habit rather than the site: if pasting secrets into a web page becomes routine, the risk is the next page you do it on.',
         ],
       },
@@ -285,6 +290,15 @@ const en: PagesContent = {
           'The site is MIT-licensed and the whole repository is public, including the tool engines and their tests. If a claim on this page matters to you, the code behind it is readable, and the security headers are a single file you can inspect in your browser’s network tab.',
         ],
       },
+    ],
+    links: [
+      { label: 'Privacy Policy', href: '/privacy/' },
+      {
+        label: 'SECURITY.md on GitHub',
+        href: 'https://github.com/opscanopy/opscanopy.com/blob/main/SECURITY.md',
+        external: true,
+      },
+      { label: 'security.txt', href: '/.well-known/security.txt' },
     ],
   },
 
@@ -341,6 +355,7 @@ const en: PagesContent = {
         ],
       },
     ],
+    links: [{ label: 'Contact', href: '/contact/' }],
   },
 
   contact: {

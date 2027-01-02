@@ -1344,3 +1344,19 @@ describe('examples', () => {
     expect(allClauses(result).some((c) => c.absentKeyMatch)).toBe(true);
   });
 });
+
+describe('white space in a -l selector', () => {
+  const pods = examples[0].resources;
+  const spaces = ['\u00a0', '\ufeff', '\u1680', '\u2003', '\u2028', '\u202f', '\u3000'];
+
+  it.each(spaces.map((s) => [s.codePointAt(0)!.toString(16), s]))(
+    'U+%s separates words like a plain space',
+    (_code, space) => {
+      const plain = testSelector(pods, 'app in (web, api)', 'expr');
+      const other = testSelector(pods, `${space}app${space}in${space}(web,${space}api)${space}`, 'expr');
+      expect(errors(other)).toEqual([]);
+      expect(other.summary).toBe(plain.summary);
+    },
+    2000,
+  );
+});

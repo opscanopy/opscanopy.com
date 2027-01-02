@@ -46,7 +46,9 @@ export interface SubnetResult {
   normalized?: string;
   /** One-liner for the live region, e.g. "/24 — 254 usable hosts". */
   summary?: string;
-  /** Present when the input address is a host inside the block, not the network. */
+  /** Set when the input is a netmask without an address: `title` is then only the prefix, e.g. "/24". */
+  maskOnly?: true;
+  /** Present when the input address is a host inside the block, or a mask without an address. */
   note?: string;
   /** Answer tiles; stats[0] is the hero. */
   stats: SubnetStat[];

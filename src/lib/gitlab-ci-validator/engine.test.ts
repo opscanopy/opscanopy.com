@@ -815,3 +815,31 @@ describe('validate() — 2026-10 review regressions', () => {
     }
   });
 });
+
+describe('growth 2027-01', () => {
+  // GitLab, "YAML anchors for scripts": a hidden key may hold a list of commands.
+  it('GL1: a hidden key that holds a list for an anchor is fine', () => {
+    expect(validate('.s: &s\n  - echo 1\na:\n  script: *s\n').findings).toEqual([]);
+  });
+
+  it('GL1: a visible job that is a list is still an error', () => {
+    expect(ids(validate('a: [1]\n').findings)).toContain('job-not-mapping');
+  });
+
+  it('GL2: an optional need may name a job that is not there', () => {
+    expect(validate('a:\n  script: x\n  needs: [{job: lint, optional: true}]\n').findings).toEqual([]);
+  });
+
+  it('GL2: without optional, or with optional: false, the need must exist', () => {
+    for (const need of ['{job: lint}', '{job: lint, optional: false}', 'lint']) {
+      expect(ids(validate(`a:\n  script: x\n  needs: [${need}]\n`).findings), need).toContain('needs-unknown-job');
+    }
+  });
+
+  it('GL2: an optional need in a later stage is still an error', () => {
+    const r = validate(
+      'stages: [build, test]\na: {stage: build, needs: [{job: b, optional: true}], script: [x]}\nb: {stage: test, script: [y]}\n',
+    );
+    expect(ids(r.findings)).toContain('needs-later-stage');
+  });
+});

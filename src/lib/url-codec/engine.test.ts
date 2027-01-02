@@ -1021,3 +1021,35 @@ describe('never throws (fuzz sweep)', () => {
     expect(result.ok).toBe(false);
   });
 });
+
+describe('parseUrl() — quotes around the address', () => {
+  const address = 'https://a.example/?a=1';
+  const hostOf = (input: string) => parseUrl(input).components.find((c) => c.label === 'Host')?.value;
+  const codes = (input: string) => parseUrl(input).diagnostics.map((d) => d.code);
+
+  it.each([
+    `\u201c${address}\u201d`, `\u201e${address}\u201c`, `\u2018${address}\u2019`, `\u00ab${address}\u00bb`,
+    `"${address}"`, `'${address}'`, `"${address}",`, `\u201c${address}`, ` \u201c ${address} \u201d `,
+  ])('%s', (input) => {
+    const r = parseUrl(input);
+    expect(r.ok).toBe(true);
+    expect(r.href).toBe(address);
+    expect(hostOf(input)).toBe('a.example');
+    expect(r.params.map((p) => [p.key, p.value])).toEqual([['a', '1']]);
+    expect(r.diagnostics.find((d) => d.code === 'quotes-removed')?.message).toBe(
+      'The quotes around the address are not part of it, so they were left out.',
+    );
+  });
+
+  it('a position still points into the text as typed', () => {
+    const input = '\u201chttps://a.example/?a=%zz\u201d';
+    expect(parseUrl(input).diagnostics.find((d) => d.level === 'error')?.at).toBe(input.indexOf('%zz'));
+  });
+
+  it('quotes that belong to the text stay', () => {
+    expect(codes("https://a.example/it's'")).not.toContain('quotes-removed');
+    expect(codes(`${address}\u201d`)).not.toContain('quotes-removed');
+    expect(parseUrl('"a"=1&b=2').params.map((p) => p.key)).toEqual(['"a"', 'b']);
+    expect(codes('""')).not.toContain('quotes-removed');
+  });
+});

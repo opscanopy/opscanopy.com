@@ -25,7 +25,7 @@ type Fn = (args: GhaValue[], f: FnContext) => GhaValue;
 const HASHFILES_SENTINEL = '0000000000000000000000000000000000000000000000000000000000000000';
 
 /** success()/failure()/always()/cancelled() resolve from the editable status. */
-function statusSuccess(ctx: EvalContext): boolean {
+export function statusSuccess(ctx: EvalContext): boolean {
   if (ctx.jobStatus) return ctx.jobStatus === 'success';
   if (ctx.stepConclusions && ctx.stepConclusions.length) {
     return !ctx.stepConclusions.some((c) => c === 'failure' || c === 'cancelled');
@@ -145,6 +145,25 @@ const FUNCTIONS: Record<string, Fn> = {
     }
   },
 
+  case(args, f) {
+    const stop = (why: string): null => {
+      f.warn({
+        id: 'case-arguments',
+        severity: 'warning',
+        message: `case() ${why} The real runner fails the run here; this tool returns null.`,
+      });
+      return null;
+    };
+    if (args.length < 3 || args.length % 2 === 0) {
+      return stop('needs pairs of a predicate and a value, and one default value at the end.');
+    }
+    for (let i = 0; i < args.length - 1; i += 2) {
+      if (typeof args[i] !== 'boolean') return stop('accepts only true or false as a predicate.');
+      if (args[i]) return args[i + 1];
+    }
+    return args[args.length - 1];
+  },
+
   hashfiles(args, f) {
     f.warn({
       id: 'hashfiles-stub',
@@ -182,7 +201,7 @@ export function callFunction(name: string, args: GhaValue[], f: FnContext): GhaV
     f.warn({
       id: 'unknown-function',
       severity: 'warning',
-      message: `"${name}" is not a GitHub Actions expression function. Known functions: contains, startsWith, endsWith, format, join, toJSON, fromJSON, hashFiles, success, failure, always, cancelled.`,
+      message: `"${name}" is not a GitHub Actions expression function. Known functions: contains, startsWith, endsWith, format, join, toJSON, fromJSON, hashFiles, case, success, failure, always, cancelled.`,
     });
     return null;
   }

@@ -17,6 +17,7 @@ const read = (path: string) => readFileSync(new URL(`./fixtures/${path}`, import
 const NEW_IDS = new Set([
   'unknown-key',
   'runner-label-unknown',
+  'runner-label-retired',
   'action-ref-missing',
   'expression-context-unknown',
   'context-property-unknown',

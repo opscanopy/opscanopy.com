@@ -2,6 +2,7 @@
 title: "DevOps in 90 Tagen lernen: der Incident-first-Weg"
 description: "Warum wir Mission: 90 Days DevOps gebaut haben – ein kostenloser Tag-für-Tag-Weg von Linux bis Kubernetes mit spielbaren Incident-Missionen."
 pubDate: 2026-07-12
+updatedDate: 2027-01-02
 tags: ["devops", "career", "learning"]
 lang: de
 translationOf: "learn-devops-in-90-days"
@@ -14,7 +15,7 @@ relatedTool:
 
 Es gibt einen Moment, an den sich jeder neue Ops-Engineer erinnert: das erste Mal, dass etwas Echtes kaputtgeht. Das Tutorial endete vor Wochen, der Happy Path ist nirgends in Sicht, und ein Pod hängt in `CrashLoopBackOff` – oder ein Cronjob ist stillschweigend stehen geblieben, oder die ganze Site antwortet mit 502. Tutorials lehren Befehle. Incidents formen Engineers.
 
-Diese Lücke ist der Grund, warum wir [Mission: 90 Days DevOps](/mission-90/) gebaut haben – ein kostenloses, geführtes Programm, das Sie in 90 Tagen von Ihrem ersten Terminal-Befehl bis zur Jobreife bringt: eine fokussierte Lektion pro Tag, mit einer story-getriebenen Incident-Mission am Ende jeder Woche. Alle 90 Tage und alle 10 Missionen sind jetzt live. Keine Anmeldung, keine E-Mail-Schranke, keine Paywall; Ihr Fortschritt wird in Ihrem eigenen Browser gespeichert. Dieser Beitrag erklärt, was drinsteckt, die Reihenfolge und das Warum sowie die Designentscheidungen dahinter – einschließlich derjenigen mit echten Kompromissen.
+Diese Lücke ist der Grund, warum wir [Mission: 90 Days DevOps](/mission-90/) gebaut haben – ein kostenloses, geführtes Programm, das Sie in 90 Tagen von Ihrem ersten Terminal-Befehl bis zur Jobreife bringt: eine fokussierte Lektion pro Tag und unterwegs zehn story-getriebene Incident-Missionen, die Sie lösen. Alle 90 Tage und alle 10 Missionen sind jetzt live. Keine Anmeldung, keine E-Mail-Schranke, keine Paywall; Ihr Fortschritt wird in Ihrem eigenen Browser gespeichert. Dieser Beitrag erklärt, was drinsteckt, die Reihenfolge und das Warum sowie die Designentscheidungen dahinter – einschließlich derjenigen mit echten Kompromissen.
 
 ## Die Ordnungsregel: Jede Schicht muss Sie die Schicht darüber debuggen lassen
 
@@ -28,7 +29,7 @@ Die Reihenfolge des Programms folgt einer einzigen Regel: **Jede Schicht muss Si
 
 Deshalb laufen die 90 Tage so: zuerst Linux, dann Container, dann Cloud, dann Orchestrierung und zuletzt die Jobvorbereitung – 45 bis 60 Minuten pro Tag, insgesamt etwa 80 Stunden Kernarbeit. Das ist ein echtes Commitment, kein „10 Minuten am Tag“-Versprechen, aber es passt neben einen Vollzeitjob, und 90 Tage sind kurz genug, dass Sie die Ziellinie schon ab Tag 1 sehen können.
 
-![Der 90-Tage-Weg: fünf Phasen von den Linux-Grundlagen bis zur Jobreife, mit einer Incident-Mission als Abschluss jeder Woche](/blog/learn-devops-in-90-days-diagram.svg)
+![Der 90-Tage-Weg: fünf Phasen von den Linux-Grundlagen bis zur Jobreife, mit zehn Incident-Missionen auf dem Weg](/blog/learn-devops-in-90-days-diagram.svg)
 
 ## Die fünf Phasen
 
@@ -38,7 +39,7 @@ Deshalb laufen die 90 Tage so: zuerst Linux, dann Container, dann Cloud, dann Or
 
 **Phase 3 – AWS (Tage 46–65).** IAM und VPC zuerst – denn die meiste AWS-Verwirrung lautet „warum kann dieses Ding nicht mit jenem Ding reden“, und die Antwort ist fast immer eine Security Group oder eine Subnetz-Route – dann S3, RDS, Load Balancer und Monitoring. **Projekt 2** deployt denselben `linkstash`-Container richtig: ECS Fargate hinter einem ALB mit RDS Postgres über zwei Availability Zones.
 
-**Phase 4 – Kubernetes & Terraform (Tage 66–85).** Pods, Services, Konfiguration, Probes, Ingress und Helm – zunächst auf lokalen `kind`-Clustern geübt, damit Fehler nichts kosten – dann Terraform, damit Infrastruktur zu reviewbarem Code statt zu Konsolen-Klicks wird. **Projekt 3** ist das Abschlussprojekt: wieder `linkstash`, jetzt auf k3s auf einer einzelnen EC2-Instanz, vollständig per Terraform provisioniert, als Helm-Chart paketiert und von Traefik und cert-manager über echtes TLS ausgeliefert.
+**Phase 4 – Kubernetes & Terraform (Tage 66–85).** Pods, Services, Konfiguration, Probes, Ingress und Helm – zunächst auf lokalen `kind`-Clustern geübt, damit Fehler nichts kosten – dann Terraform, damit Infrastruktur zu reviewbarem Code statt zu Konsolen-Klicks wird. Lesen Sie jeden Plan, bevor Sie ihn anwenden: [`# forces replacement`](/de/blog/terraform-forces-replacement/) heißt, dass eine Ressource zerstört und neu erstellt wird. **Projekt 3** ist das Abschlussprojekt: wieder `linkstash`, jetzt auf k3s auf einer einzelnen EC2-Instanz, vollständig per Terraform provisioniert, als Helm-Chart paketiert und von Traefik und cert-manager über echtes TLS ausgeliefert.
 
 **Phase 5 – Job-Ready (Tage 86–90).** Der Teil, den jede Roadmap überspringt: die Arbeit in eine Einstellung zu verwandeln. Ein Lebenslauf, der um die drei Projekte herum neu aufgebaut wird, Feinschliff für Portfolio und GitHub, Incident-Management-Grundlagen – Severity-Level, Blameless Postmortems, Error Budgets – und ein Interview-Drill. Jeder Tag des Programms endet mit drei bis fünf Interviewfragen, sodass Sie bis Tag 86 bereits mehr als 300 beantwortet haben.
 
@@ -50,11 +51,11 @@ Die Designentscheidung, die wir am vehementesten verteidigen würden: Das Progra
 
 ## Incidents sind das Curriculum, kein Bonus
 
-Über `journalctl` zu lesen und es um 00:14 Uhr während eines Ausfalls zu benutzen sind zwei verschiedene Fähigkeiten, und nur eine davon ist ein Job. Deshalb sind die Wochenabschlüsse keine Quizze – es sind **Missionen**: story-getriebene Incident-Simulationen, die in einem Terminal in Ihrem Browser laufen. Kein Setup, kein Cloud-Konto, kein Code erforderlich.
+Über `journalctl` zu lesen und es um 00:14 Uhr während eines Ausfalls zu benutzen sind zwei verschiedene Fähigkeiten, und nur eine davon ist ein Job. Deshalb drehen sich zehn der 90 Tage um **Missionen**: story-getriebene Incident-Simulationen, die in einem Terminal in Ihrem Browser laufen. Kein Setup, kein Cloud-Konto, kein Code erforderlich.
 
-Sie starten Woche eins mit *Server Down!* – ein Produktions-Webserver ist um 2 Uhr nachts down, und Sie müssen den außer Kontrolle geratenen Prozess finden, ihn beenden und nginx wieder hochbringen. In der letzten Woche erwartet Sie *The Midnight Outage*: ein SEV-1, bei dem eine einzige Security-Group-Änderung in fehlschlagende Load-Balancer-Health-Checks, ein DNS-Failover und Pods in der Failover-Region kaskadiert, die nicht starten können, weil jemand das Secret gelöscht hat, das sie mounten. Der Fix muss **upstream-first** landen – den Netzwerkpfad wieder öffnen, das Secret wiederherstellen, dann bestätigen, dass DNS sich erholt hat – genau in dieser Reihenfolge, denn das Neustarten der Pods war nie das Problem.
+Die erste kommt an Tag 7, *Server Down!* – ein Produktions-Webserver ist um 2 Uhr nachts down, und Sie müssen den außer Kontrolle geratenen Prozess finden, ihn beenden und nginx wieder hochbringen. An Tag 90 erwartet Sie *The Midnight Outage*: ein SEV-1, bei dem eine einzige Security-Group-Änderung in fehlschlagende Load-Balancer-Health-Checks, ein DNS-Failover und Pods in der Failover-Region kaskadiert, die nicht starten können, weil jemand das Secret gelöscht hat, das sie mounten. Der Fix muss **upstream-first** landen – den Netzwerkpfad wieder öffnen, das Secret wiederherstellen, dann bestätigen, dass DNS sich erholt hat – genau in dieser Reihenfolge, denn das Neustarten der Pods war nie das Problem.
 
-Dazwischen: ein DNS-Rätsel, ein Berechtigungs-Lockout, ein crash-loopender Container-Stack, eine kaputte CI-Pipeline, eine überraschende AWS-Rechnung, eine gelöschte Produktionstabelle, ein Kubernetes-Cluster im Chaos und ein veralteter Terraform-State-Lock. Zehn Missionen, von denen jede exakt die Diagnoseschleife einübt, die ihre Woche gelehrt hat.
+Dazwischen: ein DNS-Rätsel, ein Berechtigungs-Lockout, ein crash-loopender Container-Stack, eine kaputte CI-Pipeline, eine überraschende AWS-Rechnung, eine gelöschte Produktionstabelle, ein Kubernetes-Cluster im Chaos und ein veralteter Terraform-State-Lock. Zehn Missionen, von denen jede die Diagnoseschleife einübt, die die Tage davor gelehrt haben.
 
 ## Darauf ausgelegt, (fast) nichts zu kosten
 

@@ -92,7 +92,7 @@ describe('convert() — range and offset are kept, never invented', () => {
   it('keeps [1h] offset 1d going LogQL -> PromQL', () => {
     const r = convert('logql-to-promql', 'count_over_time({job="sshd"}[1h] offset 1d)');
     expect(r.error).toBeUndefined();
-    expect(r.output).toBe('count_over_time({job="sshd"}[1h] offset 1d)');
+    expect(r.output).toBe('increase({job="sshd"}[1h] offset 1d)');
     expect(r.notes.join(' ')).not.toMatch(/defaulted|Dropped the LogQL pipeline/);
   });
 
@@ -160,6 +160,213 @@ describe('convert() — quantile_over_time keeps its quantile argument', () => {
       // A valid call has a comma before the selector.
       const call = r.output.slice(r.output.indexOf('quantile_over_time('));
       expect(call, `${dir}: ${q}`).toMatch(/quantile_over_time\([^)]*,/);
+    }
+  });
+});
+
+/* Repairs of January 2027. Expected results: promtool 3.17.0 and Loki 3.7.11. */
+
+const LP2_NOTE =
+  'count_over_time counts log lines. Prometheus keeps such a count in a counter, so it became increase(), which estimates how much the counter grew and can give a fraction. PromQL has a count_over_time too, but it counts scrapes, not events.';
+
+const twoQueries = (op: string) =>
+  `This is a calculation with two queries, and only one can be converted at a time. Convert each side of “${op}” on its own, then join the results with “${op}” again.`;
+const FILTER_HINT =
+  ' Mind the line filter or parser: PromQL has none. Without it both sides of an error ratio are the same query, and the result is always 1. Each side needs its own metric.';
+
+describe('LP2: LogQL count_over_time becomes increase', () => {
+  it.each([
+    ['count_over_time({app="x"}[5m])', 'increase({app="x"}[5m])'],
+    ['count_over_time({job="sshd"}[1h] offset 1d)', 'increase({job="sshd"}[1h] offset 1d)'],
+    [
+      'sum by(level) (count_over_time({job="ingress"} | logfmt [1m]))',
+      'sum by(level)(increase({job="ingress"}[1m]))',
+    ],
+    [
+      'sum(count_over_time({app="x"} |= "error" [5m])) > 10',
+      'sum(increase({app="x"}[5m])) > 10',
+    ],
+    ['topk(3, count_over_time({app="x"}[5m]))', null],
+    ['count_over_time({app="x"}[5m]) by (pod)', 'increase({app="x"}[5m])'],
+  ])('LP2: %s', (query, output) => {
+    const r = convert('logql-to-promql', query);
+    if (output === null) {
+      expect(r.output).not.toContain('count_over_time');
+      return;
+    }
+    expect(r.error).toBeUndefined();
+    expect(r.output).toBe(output);
+    expect(r.notes[0]).toBe(LP2_NOTE);
+    expect(r.notes.length).toBeGreaterThan(1);
+  });
+
+  it('LP2: the other direction keeps count_over_time', () => {
+    const r = convert('promql-to-logql', 'count_over_time(up{job="x"}[5m])');
+    expect(r.output).toBe('count_over_time({__name__="up", job="x"} [5m])');
+    expect(r.notes).not.toContain(LP2_NOTE);
+  });
+});
+
+describe('B6 and LP9: two queries in one line are refused', () => {
+  it.each([
+    ['logql-to-promql', 'sum(rate({app="a"}[5m])) > 5m', '> 5m'],
+    ['promql-to-logql', 'rate(a{x="1"}[5m]) * 10s', '* 10s'],
+  ] as const)('B6 (%s): a duration is not a second query: %s', (direction, query, tail) => {
+    expect(convert(direction, query).error).toBe(
+      `Could not read “${tail}” behind the query. Only a comparison or a calculation with a number can stand there.`,
+    );
+  });
+
+  it.each([
+    ['B6', 'logql-to-promql', 'sum(rate({app="a"} |= "error" [5m])) / sum(rate({app="a"}[5m]))', twoQueries('/') + FILTER_HINT],
+    ['B6', 'logql-to-promql', 'sum(rate({app="a"}[5m])) / sum(rate({app="b"}[5m]))', twoQueries('/')],
+    ['B6', 'logql-to-promql', 'sum(rate({app="a"}[5m])) and sum(rate({app="b"}[5m]))', twoQueries('and')],
+    ['LP9', 'promql-to-logql', 'sum(a{x="1"}) / sum(b{x="1"})', twoQueries('/')],
+    ['B6', 'promql-to-logql', 'sum(rate(a{x="1"}[5m])) / on(x) group_left sum(rate(b{x="1"}[5m]))', twoQueries('/')],
+    // The sign is the one between the two queries, not the first in the line.
+    ['B6', 'logql-to-promql', 'sum(rate({app="a"}[5m])) * 100 / -sum(rate({app="b"} | json [5m]))', twoQueries('/') + FILTER_HINT],
+    ['B6', 'logql-to-promql', 'rate({app="a"}[5m]) / rate({app="b"}[5m])', twoQueries('/')],
+    ['B6', 'promql-to-logql', 'rate(a{x="1"}[5m]) > rate(b{x="1"}[5m])', twoQueries('>')],
+    ['B6', 'promql-to-logql', 'a{x="1"} unless b{x="1"}', twoQueries('unless')],
+    ['B6', 'promql-to-logql', 'sum(rate(a{x="1"}[5m]) / rate(b{x="1"}[5m]))', twoQueries('/')],
+  ] as const)('%s (%s): %s', (_id, direction, query, error) => {
+    const r = convert(direction, query);
+    expect(r.error).toBe(error);
+    expect(r.output).toBe('');
+  });
+
+  it.each([
+    'sum(rate({app="a"}[5m])) * 60 > 5',
+    'sum(rate({app="a"}[5m])) > bool 0.5',
+    'sum(rate({app="a"}[5m])) / (1024 * 1024)',
+    'sum(rate({app="a"}[5m])) > 1e3',
+    'sum(rate({app="a"}[5m])) < +Inf',
+    'sum(rate({app="a"}[5m])) > 5 # per second, see the runbook',
+  ])('B6: a number behind the query stays as it is: %s', (query) => {
+    const r = convert('logql-to-promql', query);
+    expect(r.error).toBeUndefined();
+    expect(r.output).toBe(query);
+  });
+
+  it('B6: quoted text does not count as a second query or as a bracket', () => {
+    const r = convert('logql-to-promql', 'sum(rate({app="a"} |= ") / sum(b" [5m])) > 1');
+    expect(r.error).toBeUndefined();
+    expect(r.output).toBe('sum(rate({app="a"}[5m])) > 1');
+  });
+});
+
+describe('B6: a long line is answered at once', () => {
+  it.each(['\\"', '{', '(', '+1', ' '])('B6: %j many times', (piece) => {
+    const t0 = Date.now();
+    const r = convert('logql-to-promql', `sum(rate({a="b"}[5m])) / x ${piece.repeat(50000)}`);
+    expect(r.output).toBe('');
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
+});
+
+describe('LP1: an operator beside a PromQL function is kept', () => {
+  it.each([
+    [
+      'rate(http_requests_total{job="api"}[5m]) > 0.5',
+      'rate({__name__="http_requests_total", job="api"} [5m]) > 0.5',
+    ],
+    [
+      'rate(http_requests_total{job="api"}[5m]) * 60',
+      'rate({__name__="http_requests_total", job="api"} [5m]) * 60',
+    ],
+    ['1 - rate(x{job="api"}[5m])', '1 - rate({__name__="x", job="api"} [5m])'],
+    ['(1 - rate(x{job="api"}[5m])) * 100', '(1 - rate({__name__="x", job="api"} [5m])) * 100'],
+    ['100 * sum(rate(x{job="api"}[5m])) > 5', '100 * sum(rate({__name__="x", job="api"} [5m])) > 5'],
+    ['sum(rate(x{job="api"}[5m]) * 60)', 'sum(rate({__name__="x", job="api"} [5m]) * 60)'],
+  ])('LP1: %s', (query, output) => {
+    const r = convert('promql-to-logql', query);
+    expect(r.error).toBeUndefined();
+    expect(r.output).toBe(output);
+    expect(r.notes.join(' ')).toMatch(/through unchanged/);
+  });
+
+  it.each(['up{job="api"} == 0', 'up == 0', '1 - up{job="api"}', 'sum(up{job="api"} == 0)'])(
+    'LP1: a bare selector beside an operator has no LogQL form: %s',
+    (query) => {
+      const r = convert('promql-to-logql', query);
+      expect(r.output).toBe('');
+      expect(r.error).toMatch(/^A bare selector with a (comparison|calculation) has no LogQL form/);
+    },
+  );
+
+  it.each([
+    'max(sum by(x) (rate(m{a="b"}[5m])))',
+    'topk(5, rate(m{a="b"}[5m]))',
+    'rate(m{a="b"}[5m]) foo',
+  ])('LP1: what cannot be read is refused, never turned into count_over_time: %s', (query) => {
+    const r = convert('promql-to-logql', query);
+    expect(r.output).toBe('');
+    expect(r.error).toBeTruthy();
+  });
+
+  it('LP1: a bare selector alone is still wrapped', () => {
+    expect(convert('promql-to-logql', 'up{job="node"}').output).toBe(
+      'count_over_time({__name__="up", job="node"} [5m])',
+    );
+    expect(convert('promql-to-logql', 'up').output).toBe('count_over_time({__name__="up"} [5m])');
+    expect(convert('promql-to-logql', '(up{job="node"})').output).toBe(
+      '(count_over_time({__name__="up", job="node"} [5m]))',
+    );
+  });
+});
+
+/* Each refusal and each query with unwrap was tried with Loki's own parser
+ * (logcli 3.7.11, `logcli fmt`). */
+describe('what Loki refuses is not called the same', () => {
+  it.each([
+    ['rate(m{a="b"}[5m]) + Inf', 'Inf'],
+    ['rate(m{a="b"}[5m]) > +inf', 'inf'],
+    ['sum by(x) (rate(m{a="b"}[5m])) * NaN', 'NaN'],
+    ['sum(rate(m{a="b"}[5m]) + Inf)', 'Inf'],
+    ['Inf - rate(m{a="b"}[5m])', 'Inf'],
+    ['100 * NaN * sum(rate(m{a="b"}[5m]))', 'NaN'],
+    ['rate(m{a="b"}[5m]) > 0x1F', '0x1F'],
+  ])('%s', (query, word) => {
+    const r = convert('promql-to-logql', query);
+    expect(r.output).toBe('');
+    expect(r.error).toBe(
+      `LogQL has no “${word}”, only numbers such as 0.5 or 1e9.`,
+    );
+  });
+
+  it('first_over_time exists in PromQL too', () => {
+    const r = convert('logql-to-promql', 'first_over_time({app="a"} | unwrap ms [5m])');
+    expect(r.output).toBe('first_over_time({app="a"}[5m])');
+    expect(r.notes[0]).toBe('first_over_time needs Prometheus 3.14.');
+  });
+
+  it('a comment or a label with that name is no number', () => {
+    for (const query of ['rate(inf{nan="Inf"}[5m]) > 1 # not Inf', 'sum by(inf) (rate(m{a="b"}[5m])) > 1e9']) {
+      const r = convert('promql-to-logql', query);
+      expect(r.error).toBeUndefined();
+      expect(r.output).not.toBe('');
+    }
+  });
+
+  it.each(['sum', 'avg', 'min', 'max', 'stddev', 'stdvar', 'first', 'last'])(
+    '%s_over_time says that Loki needs unwrap',
+    (name) => {
+      const fn = `${name}_over_time`;
+      const r = convert('promql-to-logql', `${fn}(m{a="b"}[5m])`);
+      expect(r.output).toBe(`${fn}({__name__="m", a="b"} [5m])`);
+      expect(r.notes[0]).toBe(
+        `Loki refuses ${fn}() without unwrap and the label that holds the number, ` +
+          'e.g. {…} | logfmt | unwrap duration [5m].',
+      );
+    },
+  );
+
+  it('quantile_over_time too, and count_over_time and rate not', () => {
+    expect(convert('promql-to-logql', 'sum(quantile_over_time(0.9, m{a="b"}[5m])) > 1').notes[0]).toMatch(
+      /^Loki refuses quantile_over_time\(\) without unwrap/,
+    );
+    for (const fn of ['count_over_time', 'rate', 'increase', 'irate']) {
+      expect(convert('promql-to-logql', `${fn}(m{a="b"}[5m])`).notes.join(' ')).not.toMatch(/unwrap/);
     }
   });
 });

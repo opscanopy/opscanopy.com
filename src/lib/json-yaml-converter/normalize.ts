@@ -180,13 +180,15 @@ export function walkDocument(
       ancestors.add(value);
       const names = Object.keys(value);
       const ordered = sortKeys ? [...names].sort() : names;
-      const out: Record<string, unknown> = {};
+      // Entries, not assignments: `out.__proto__ = x` would set the prototype of the
+      // copy and lose the key. Object.fromEntries makes it an ordinary key.
+      const entries: [string, unknown][] = [];
       for (const name of ordered) {
         keys += 1;
-        out[name] = visit(value[name], joinPath(path, name), depth + 1);
+        entries.push([name, visit(value[name], joinPath(path, name), depth + 1)]);
       }
       ancestors.delete(value);
-      return out;
+      return Object.fromEntries(entries);
     }
 
     // Anything else js-yaml could hand back that JSON has no form for
@@ -306,4 +308,18 @@ export function collectStrings(value: unknown, limit = 500): string[] {
   };
   visit(value);
   return out;
+}
+
+/** True when a mapping anywhere in the value carries `key`. */
+export function hasFlattenedMappingKey(value: unknown, key: string): boolean {
+  const seen = new Set<object>();
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (typeof node !== 'object' || node === null || seen.has(node)) continue;
+    seen.add(node);
+    if (!Array.isArray(node) && key in node) return true;
+    for (const child of Object.values(node)) stack.push(child);
+  }
+  return false;
 }

@@ -49,6 +49,22 @@ const IP_KEYS = ['aws:sourceip', 'aws:vpcsourceip'];
 // The web identity providers IAM accepts by name in a Federated principal; anything else needs an IdP ARN.
 const WEB_IDPS = ['cognito-identity.amazonaws.com', 'www.amazon.com', 'graph.facebook.com', 'accounts.google.com'];
 
+// GitHub's provider is shared by everyone on GitHub, so IAM wants one of these two claims checked:
+// docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_oidc_secure-by-default.html
+const GITHUB_IDP = 'token.actions.githubusercontent.com';
+const GITHUB_CLAIMS = [`${GITHUB_IDP}:sub`, `${GITHUB_IDP}:job_workflow_ref`];
+
+/** True when a condition ties a GitHub trust statement to somebody: a positive match on a value that is not only wildcards. */
+function namesGithubRepo(conditions: Condition[]): boolean {
+  return conditions.some(
+    (c) =>
+      GITHUB_CLAIMS.includes(c.key.toLowerCase()) &&
+      /^(?:For(?:All|Any)Values?:)?String(?:Equals|Like)/.test(c.op) &&
+      c.values.length > 0 &&
+      c.values.every((v) => /[^*?]/.test(v)),
+  );
+}
+
 const one = (xs: string[]): string | string[] => (xs.length === 1 ? xs[0] : xs);
 
 function globRe(pattern: string): RegExp {
@@ -126,6 +142,13 @@ function validate(kind: PolicyKind, statements: Statement[], catalog?: Catalog):
       if (bad.length) err(i, `${n}: ${bad.join(', ')} cannot appear in a trust policy; it may list only sts: actions such as sts:AssumeRole.`);
     }
 
+    if (kind === 's3-bucket') {
+      // "KMS actions aren't supported in S3 bucket policies" (IAM Access Analyzer policy checks). Directory and
+      // Outposts buckets have their own prefixes: s3express, s3-outposts.
+      const bad = actions.filter((a) => a !== '*' && ACTION_RE.test(a) && !/^s3[a-z-]*:/i.test(a));
+      if (bad.length) err(i, `${n}: ${bad.join(', ')} cannot appear in an S3 bucket policy; it may list only S3 actions such as s3:GetObject.`);
+    }
+
     const resources = s.resources ?? [];
     const notResources = s.notResources ?? [];
     if (kind === 'trust') {
@@ -185,6 +208,14 @@ function validate(kind: PolicyKind, statements: Statement[], catalog?: Catalog):
     }
 
     if (s.effect !== 'Allow') return;
+    if (
+      kind === 'trust' &&
+      actions.some((a) => /^sts:/i.test(a) && globRe(a.slice(4)).test('AssumeRoleWithWebIdentity')) &&
+      principals.some((p) => p.type === 'Federated' && p.ids.some((id) => id.toLowerCase().endsWith(`:oidc-provider/${GITHUB_IDP}`))) &&
+      !namesGithubRepo(conditions)
+    ) {
+      err(i, `${n}: add a condition on ${GITHUB_CLAIMS[0]} that names your repository, such as repo:my-org/my-repo:*. Without it, any GitHub repository could assume the role. IAM refuses a policy that lacks this key or gives it only wildcards.`);
+    }
     // Warnings — legal policies that grant more than they look like they do.
     if (notActions.length) warn(i, `${n}: Allow with NotAction grants every action except those listed, including ones AWS adds later.`);
     const star = actions.filter((a) => a === '*' || /^[a-z0-9-]+:\*$/.test(a));

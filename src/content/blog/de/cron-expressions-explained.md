@@ -2,6 +2,7 @@
 title: "Cron-Ausdrücke lesen: eine Feld-für-Feld-Anleitung"
 description: "Eine Feld-für-Feld-Anleitung zum Lesen von Cron-Ausdrücken — die fünf Zeitfelder, Bereiche, Schritte, Listen und @macros — plus die Tücken, die dabei zubeißen."
 pubDate: 2026-05-13
+updatedDate: 2027-01-02
 tags: ["cron", "scheduling", "devops"]
 lang: de
 translationOf: "cron-expressions-explained"
@@ -57,7 +58,7 @@ Zusammengesetzt lässt sich der Ausdruck aus dem einleitenden Absatz sauber ents
  └──────────────── every 15th minute (0, 15, 30, 45)
 ```
 
-Also: **alle 15 Minuten, zwischen 9 und 17 Uhr, von Montag bis Freitag.** Eine vernünftige Taktung für einen Synchronisationsjob, der über Nacht und am Wochenende ruhen soll. Die Gefahr liegt darin, wie wenig sich dies von `* 9-17 * * 1-5` unterscheidet, das den Schritt weglässt und *jede Minute* in diesem Fenster auslöst — die 60-fache Last. Das Zeichen, das einen sauberen Zeitplan von einem versehentlichen Denial-of-Service trennt, ist zwei Zeichen breit.
+Also: **alle 15 Minuten, zwischen 9 und 17 Uhr, von Montag bis Freitag.** Eine vernünftige Taktung für einen Synchronisationsjob, der über Nacht und am Wochenende ruhen soll. Die Gefahr liegt darin, wie wenig sich dies von `* 9-17 * * 1-5` unterscheidet, das den Schritt weglässt und *jede Minute* in diesem Fenster auslöst — die 15-fache Last. Was einen sauberen Zeitplan von einem versehentlichen Denial-of-Service trennt, ist drei Zeichen breit.
 
 ## Die Tag-des-Monats-/Tag-der-Woche-Falle
 
@@ -87,7 +88,7 @@ Es gibt außerdem `@reboot`, das eine Besonderheit darstellt: Es läuft einmal, 
 
 Ein paar weitere Regeln trennen die Leute, die *glauben*, cron zu lesen, von denen, die es wirklich tun:
 
-- **Zeitzonen.** Klassisches cron läuft in der lokalen Systemzeitzone, sodass Sommerzeitumstellungen einen Job überspringen oder wiederholen können. Ein Job um 02:30 läuft in der Nacht der Vorstellung der Uhr null Mal und in der Nacht der Zurückstellung zweimal. Systeme, auf die es ankommt, fixieren Zeitpläne zunehmend auf UTC — genau aus diesem Grund.
+- **Zeitzonen.** Klassisches cron läuft in der lokalen Systemzeitzone, sodass Sommerzeitumstellungen einen Job überspringen oder wiederholen können. Was dann passiert, hängt vom cron-Programm ab. Wird die Uhr zurückgestellt, führt [cronie](https://github.com/cronie-crond/cronie/blob/master/src/cron.c), ein verbreitetes cron unter Linux, einen Job, dessen Minute oder Stunde mit `*` beginnt, in beiden der doppelten Stunden aus und einen Job mit fester Uhrzeit nur einmal. Wird sie vorgestellt, führen cronie und [das cron von Debian](https://manpages.debian.org/testing/cron/cron.8.en.html) einen Job mit fester Uhrzeit aus der übersprungenen Stunde kurz nach der Umstellung aus. Andere cron-Programme können sich anders verhalten. Systeme, auf die es ankommt, fixieren Zeitpläne zunehmend auf UTC — genau aus diesem Grund.
 - **Nummerierung des Tags der Woche.** Sonntag ist `0`, und `7` wird auf den meisten Implementierungen ebenfalls als Sonntag akzeptiert — aber nicht auf allen. Bevorzugen Sie nach Möglichkeit die dreibuchstabigen Namen (`SUN`, `MON`, …); sie sind eindeutig.
 - **`*/n` wickelt sich nicht herum.** `*/40` im Minutenfeld löst in Minute 0 und 40 aus und springt dann zu Minute 0 der nächsten Stunde. Es bedeutet **nicht** „alle 40 Minuten“ — die Zählung beginnt in jeder Stunde von vorn, sodass der tatsächliche Abstand zwischen der :40 und der nächsten :00 nur 20 Minuten beträgt.
 
@@ -97,6 +98,6 @@ Nichts davon ist exotisch. Es sind die alltäglichen Grenzfälle, die einen Zeit
 
 Der ehrliche Weg, einen Cron-Ausdruck zu lesen, besteht darin, der eigenen Lesart nicht zu trauen. Entschlüsseln Sie ihn in verständliches Deutsch und sehen Sie sich dann die tatsächlichen Zeitstempel an, die er über die nächsten Ausführungen hinweg erzeugt — dort offenbaren sich der `*/40`-Umlauf, die DST-Lücke und das ODER der Tag-Felder sofort.
 
-Der **Cron Expression Tester** tut genau das in Ihrem Browser: Fügen Sie einen beliebigen Ausdruck ein — Bereiche, Schritte, Listen, `@macros` und alles Übrige — und erhalten Sie eine verständliche Beschreibung in Klartext zusammen mit den nächsten Ausführungszeiten, ohne dass irgendetwas irgendwohin hochgeladen wird. Es verwandelt „Ich glaube, das ist jeden Werktag-Nachmittag“ in „Hier sind die nächsten zehn Zeitpunkte, zu denen es auslöst“ — und das ist die einzige Lesart, die zählt.
+Der **Cron Expression Tester** tut genau das in Ihrem Browser: Fügen Sie einen beliebigen Ausdruck ein — Bereiche, Schritte, Listen, `@macros` und alles Übrige — und erhalten Sie eine verständliche Beschreibung in Klartext zusammen mit den nächsten Ausführungszeiten, ohne dass irgendetwas irgendwohin hochgeladen wird. Es verwandelt „Ich glaube, das ist jeden Werktag-Nachmittag“ in „Hier sind die nächsten Zeitpunkte, zu denen es auslöst“ — und das ist die einzige Lesart, die zählt. Der Tester lässt eine Uhrzeit aus, die eine Zeitumstellung überspringt, und warnt Sie, wenn eine Umstellung bevorsteht.
 
 [Probieren Sie den Cron Expression Tester aus →](/cron-expression-tester/)

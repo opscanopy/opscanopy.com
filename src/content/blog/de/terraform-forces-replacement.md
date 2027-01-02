@@ -84,7 +84,7 @@ Das listet jedes Löschen und jedes Replacement auf. Bei einem Plan mit drei Rep
 {"address":"aws_instance.app","actions":["delete","create"],"reason":"replace_by_triggers","paths":null}
 ```
 
-`replace_paths` fehlt, wenn kein Attribut das Replacement verursacht hat. Ein `null` dort zusammen mit `replace_by_triggers` oder `replace_because_tainted` heißt: Schau dir Lifecycle-Regeln oder den State an, nicht den Diff. HashiCorp bezeichnet diese Gründe als Anzeigehinweise, die sich ändern können – behandle einen unbekannten also als nicht spezifiziert. Den Filter kannst du im [jq Playground](/de/jq-playground/) gegen deinen eigenen Plan ausprobieren.
+`replace_paths` fehlt, wenn kein Attribut das Replacement verursacht hat. Ein `null` dort zusammen mit `replace_by_triggers` oder `replace_because_tainted` heißt: Schau dir Lifecycle-Regeln oder den State an, nicht den Diff. HashiCorp bezeichnet diese Gründe als Anzeigehinweise, die sich ändern können – behandle einen unbekannten also als nicht spezifiziert. Den Filter kannst du im [jq Playground](/de/jq-playground/) gegen deinen eigenen Plan ausprobieren. Bricht er mit [`Cannot index array with string`](/de/blog/jq-cannot-index-array-with-string/) ab, hat der Filter eine Liste übersprungen.
 
 Wenn du mitten in einem Incident lieber kein jq schreiben willst, füge den Plan in den [Terraform Plan Summarizer](/de/terraform-plan-summarizer/) ein. Für sein vollständiges Beispiel **RDS replace** (der Plan oben plus ein In-place-Update einer Parameter Group) meldet er `plan text · 2 actions · 1 high risk · counts reconcile`, und sein Markdown-Report listet:
 

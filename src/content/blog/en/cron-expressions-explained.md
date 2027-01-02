@@ -2,6 +2,7 @@
 title: "Reading cron expressions: a field-by-field guide"
 description: "A field-by-field guide to reading cron expressions — the five time fields, ranges, steps, lists and @macros — plus the gotchas that misfire schedules."
 pubDate: 2026-05-13
+updatedDate: 2027-01-02
 tags: ["cron", "scheduling", "devops"]
 relatedTool:
   name: "Cron Expression Tester"
@@ -58,7 +59,7 @@ Put together, the expression from the opening paragraph decodes cleanly:
  └──────────────── every 15th minute (0, 15, 30, 45)
 ```
 
-So: **every 15 minutes, between 9 AM and 5 PM, Monday through Friday.** A reasonable cadence for a sync job that should rest overnight and on weekends. The danger is how little this differs from `* 9-17 * * 1-5`, which drops the step and fires *every minute* in that window — 60× the load. The character that separates a tidy schedule from an accidental denial-of-service is two characters wide.
+So: **every 15 minutes, between 9 AM and 5 PM, Monday through Friday.** A reasonable cadence for a sync job that should rest overnight and on weekends. The danger is how little this differs from `* 9-17 * * 1-5`, which drops the step and fires *every minute* in that window — 15× the load. What separates a tidy schedule from an accidental denial-of-service is three characters wide.
 
 ## The day-of-month / day-of-week trap
 
@@ -88,7 +89,7 @@ There’s also `@reboot`, which is special: it runs once when cron starts up, no
 
 A few more rules separate people who *think* they read cron from people who actually do:
 
-- **Time zones.** Classic cron runs in the system local time zone, so daylight-saving transitions can skip or repeat a job. A 02:30 job runs zero times on the spring-forward night and twice on fall-back. Systems that matter increasingly pin schedules to UTC for exactly this reason.
+- **Time zones.** Classic cron runs in the system local time zone, so daylight-saving transitions can skip or repeat a job. What happens depends on the cron program. When the clocks go back, [cronie](https://github.com/cronie-crond/cronie/blob/master/src/cron.c), a common Linux cron, runs a job whose minute or hour starts with `*` in both of the repeated hours, and a job with a fixed time once. When they go forward, cronie and [Debian’s cron](https://manpages.debian.org/testing/cron/cron.8.en.html) run a fixed-time job from the skipped hour soon after the change. Other cron programs can differ. Systems that matter increasingly pin schedules to UTC for exactly this reason.
 - **Day-of-week numbering.** Sunday is `0`, and `7` is also accepted as Sunday on most implementations — but not all. Prefer the three-letter names (`SUN`, `MON`, …) when you can; they’re unambiguous.
 - **`*/n` doesn’t wrap.** `*/40` in the minute field fires at minute 0 and 40, then jumps to 0 of the next hour. It is **not** “every 40 minutes” — the count restarts each hour, so the real gap between the :40 and the next :00 is only 20 minutes.
 
@@ -98,6 +99,6 @@ None of these are exotic. They’re the everyday edges that make a schedule fire
 
 The honest way to read a cron expression is to not trust your reading of it. Decode it into plain English, then look at the actual timestamps it will produce over the next several runs — that’s where the `*/40` wrap, the DST gap, and the day-field OR reveal themselves immediately.
 
-The **Cron Expression Tester** does exactly that in your browser: paste any expression — ranges, steps, lists, `@macros` and all — and get a plain-English description alongside the next run times, with nothing uploaded anywhere. It turns “I think this is every weekday afternoon” into “here are the next ten times it fires,” which is the only reading that counts.
+The **Cron Expression Tester** does exactly that in your browser: paste any expression — ranges, steps, lists, `@macros` and all — and get a plain-English description alongside the next run times, with nothing uploaded anywhere. It turns “I think this is every weekday afternoon” into “here are the next times it fires,” which is the only reading that counts. It leaves out a time that a clock change skips, and it warns you when a change is close.
 
 [Try the Cron Expression Tester →](/cron-expression-tester/)

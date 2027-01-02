@@ -363,21 +363,21 @@ describe('composeToRun — happy paths', () => {
     expect(r.warnings.join(' ')).toMatch(/port/i);
   });
 
-  it('preserves a shell-form string command as a single unit on round-trip', () => {
+  it('keeps a shell line of a string command as one argument on round-trip', () => {
     const yaml = `services:
   web:
     image: nginx
-    command: "echo a && echo b"
+    command: sh -c 'echo a && echo b'
 `;
     const r = composeToRun(yaml);
     expect(r.ok).toBe(true);
     const c = r.command!;
-    // Emitted as `sh -c '<line>'` so `&&` is not re-tokenised when re-parsed.
-    expect(c).toContain('sh -c');
+    expect(c).toContain("nginx sh -c 'echo a && echo b'");
     const back = runToCompose(c);
     expect(back.ok).toBe(true);
     // The whole shell line survives as one command argument.
-    expect(back.yaml!).toContain('- echo a && echo b');
+    const { services } = load(back.yaml!) as { services: { web: { command: string[] } } };
+    expect(services.web.command).toEqual(['sh', '-c', 'echo a && echo b']);
   });
 
   it('maps a multi-element entrypoint array to --entrypoint + leading command args', () => {
@@ -621,5 +621,248 @@ describe('review fixes (2026-10-07)', () => {
     expect(
       runToCompose('docker run -p 127.0.0.1:8080:80/udp -p 8000-8010:8000-8010 -p [::1]:53:53 nginx').ok,
     ).toBe(true);
+  });
+});
+
+/* ────────────────────────────────────────────────────────────────────────── *
+ *  docs/plans/growth-2027-01/spec-containers-names.md, sections 1.2 and 1.3.
+ *  Every expectation was compared with `docker compose config`.
+ * ────────────────────────────────────────────────────────────────────────── */
+
+/** What `composeToRun` gives for one service `s` on busybox with these lines. */
+const service = (...lines: string[]) =>
+  composeToRun(['services:', '  s:', '    image: busybox', ...lines.map((l) => `    ${l}`)].join('\n'));
+const HEAD = 'docker run -d --name s ';
+
+describe('DR2: a one-line command', () => {
+  const w1 = (ch: string, key = 'command') =>
+    `Docker Compose reads a one-line \`${key}:\` without a shell and stops at the first unquoted \`${ch}\`. ` +
+    `It ignores the rest, and so does this command. If you need a shell, write \`${key}: sh -c "…"\`.`;
+
+  it.each([
+    [
+      'DR2-1',
+      'command: --default-authentication-plugin=mysql_native_password',
+      'busybox --default-authentication-plugin=mysql_native_password',
+      [],
+    ],
+    [
+      'DR2-2',
+      'command: postgres -c max_connections=200 -c shared_buffers=256MB',
+      'busybox postgres -c max_connections=200 -c shared_buffers=256MB',
+      [],
+    ],
+    ['DR2-3', "command: sh -c 'echo a && echo b'", "busybox sh -c 'echo a && echo b'", []],
+    ['DR2-4', 'command: "echo a && echo b"', 'busybox echo a', [w1('&')]],
+    ['DR2-5', 'command: "cmd arg 2>/tmp/x"', 'busybox cmd arg', [w1('>')]],
+    ['DR2-6', 'command: "echo $$HOME"', "busybox echo '$HOME'", []],
+    ['DR2-8', 'command: "ls *.txt ~/x"', "busybox ls '*.txt' '~/x'", []],
+    ['DR2-9', 'command: "a \'\' b"', "busybox a '' b", []],
+    ['DR2-10', 'command: ""', 'busybox', []],
+    ['DR2-13', 'entrypoint: /docker-entrypoint.sh --flag', '--entrypoint /docker-entrypoint.sh busybox --flag', []],
+    ['DR2-14', 'entrypoint: /run.sh ; date', '--entrypoint /run.sh busybox', [w1(';', 'entrypoint')]],
+  ])('%s %s', (_id, line, expected, warnings) => {
+    const r = service(line);
+    expect(r.command).toBe(HEAD + expected);
+    expect(r.warnings).toEqual(warnings);
+  });
+
+  it('DR2-7 keeps variables, bare or in quotes as they were written', () => {
+    const r = service('command: "run ${TWO} --z=\\"${TWO}\\""');
+    expect(r.command).toBe(`${HEAD}busybox run \${TWO} "--z=\${TWO}"`);
+  });
+
+  it.each(['"echo \'a"', '"echo (a)"', '"echo a\\\\"'])('DR2-11, DR2-12 refuses %s, as Compose does', (value) => {
+    const r = service(`command: ${value}`);
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe(
+      'Docker Compose refuses this `command:` (invalid command line string). Check the quotes, ' +
+        'brackets and backslashes, or write it as a list.',
+    );
+  });
+});
+
+describe('DR8: variables and the home folder', () => {
+  const variables = (names: string) =>
+    `This command uses variables: ${names}. Docker Compose also reads them from a \`.env\` file, and ` +
+    'your shell does not. Set them before you run it.';
+
+  it.each([
+    ['DR8-1', 'nginx:${TAG:-latest}', '"nginx:${TAG:-latest}"'],
+    ['DR8-2', 'nginx:$TAG', '"nginx:$TAG"'],
+  ])('%s fills in the variable of an image', (_id, image, expected) => {
+    const r = composeToRun(`services:\n  s:\n    image: ${image}`);
+    expect(r.command).toBe(HEAD + expected);
+    expect(r.warnings).toEqual([variables('`TAG`')]);
+  });
+
+  it.each([
+    ['DR8-3', 'volumes: ["~/x:/y"]', '-v ~/x:/y'],
+    ['DR8-4', 'volumes: ["~/my dir:/m"]', "-v ~/'my dir:/m'"],
+    ['DR8-5', 'volumes: ["${HOME}/z:/z"]', '-v "${HOME}/z:/z"'],
+    ['DR8-6', 'environment: ["C=${X}"]', '-e "C=${X}"'],
+    ['DR8-7', 'environment: ["A=~/x"]', "-e 'A=~/x'"],
+    ['DR8-8', 'environment: ["B=$${X}"]', "-e 'B=${X}'"],
+    ['DR8-9', 'environment: [\'D=pa"ss${X}\']', "-e 'D=pa\"ss'\"${X}\""],
+    ['DR8-10', 'environment: ["E=it\'s"]', "-e 'E=it'\\''s'"],
+    // Compose takes a default as text, so the shell must not run it either.
+    ['DR8-12', 'environment: ["F=${X:-`id`}"]', '-e "F=${X:-\\`id\\`}"'],
+    ['DR8-13', 'environment: ["F=${X:-$$(id)}"]', '-e "F=${X:-\\$(id)}"'],
+  ])('%s %s', (_id, line, expected) => {
+    expect(service(line).command).toBe(`${HEAD}${expected} busybox`);
+  });
+
+  it('DR8-14 names each variable once, and none when there is none', () => {
+    const r = service('environment: ["A=${X}", "B=${X:-${Y}}", "C=$$Z"]');
+    expect(r.warnings).toEqual([variables('`X`, `Y`')]);
+    expect(service('environment: ["A=1"]').warnings).toEqual([]);
+  });
+});
+
+describe('DR3, DR4, DR9: docker run flags and prompts', () => {
+  const skipped = (flag: string) =>
+    `Flag ${flag} is not mapped and was skipped. Add it to the service manually if needed.`;
+
+  it.each(['--no-healthcheck', '--oom-kill-disable', '--sig-proxy', '--use-api-socket', '--publish-all', '--quiet'])(
+    'DR3 %s takes no value',
+    (flag) => {
+      const r = runToCompose(`docker run ${flag} nginx:1.27`);
+      expect(r.yaml).toBe('services:\n  app:\n    image: nginx:1.27\n');
+      expect(r.warnings).toEqual([skipped(`\`${flag}\``)]);
+    },
+  );
+
+  it.each([
+    ['-c 512', '`-c` 512'],
+    ['-a stdin', '`-a` stdin'],
+    ['-c512', '`-c` 512'],
+  ])('DR4 %s takes a value', (written, flag) => {
+    const r = runToCompose(`docker run ${written} nginx:1.27`);
+    expect(r.yaml).toBe('services:\n  app:\n    image: nginx:1.27\n');
+    expect(r.warnings).toEqual([skipped(flag)]);
+  });
+
+  it.each(['\uFEFFdocker run nginx:1.27', '$ docker run nginx:1.27', '\uFEFF  $ docker run nginx:1.27'])(
+    'DR9 reads %j',
+    (input) => {
+      expect(runToCompose(input).yaml).toBe('services:\n  app:\n    image: nginx:1.27\n');
+    },
+  );
+});
+
+describe('DR6: service keys that are not carried over', () => {
+  const add = (key: string, flag: string) =>
+    `\`${key}\` is not carried over. Add \`${flag}\` to the command if you need it.`;
+
+  it.each([
+    ['shm_size: 1gb', add('shm_size', '--shm-size')],
+    ['devices: ["/dev/fuse"]', add('devices', '--device')],
+    ['init: true', add('init', '--init')],
+    ['stop_grace_period: 1m', add('stop_grace_period', '--stop-timeout')],
+    ['develop: {watch: [a]}', '`develop` is not carried over.'],
+    ['healthcheck: {disable: true}', add('healthcheck: disable', '--no-healthcheck')],
+    ['healthcheck: {test: ["NONE"]}', add('healthcheck: disable', '--no-healthcheck')],
+  ])('DR6 names %s', (line, warning) => {
+    const r = service(line);
+    expect(r.command).toBe(`${HEAD}busybox`);
+    expect(r.warnings).toEqual([warning]);
+  });
+
+  it('DR6 is silent about a key that is off, empty or an extension', () => {
+    expect(service('init: false', 'devices: []', 'logging:', 'x-note: {a: 1}').warnings).toEqual([]);
+  });
+});
+
+describe('DR7: networks written as a mapping', () => {
+  it('DR7-1 writes the alias, never "back="', () => {
+    const r = service('networks:', '  back:', '    aliases: [db, pg]');
+    expect(r.command).toBe(`${HEAD}--network back --network-alias db --network-alias pg busybox`);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it('DR7-2 gives a further network its own alias', () => {
+    const r = service('networks:', '  front:', '  back:', '    aliases: [db]');
+    expect(r.command).toBe(`${HEAD}--network front --network name=back,alias=db busybox`);
+  });
+
+  it('DR7-3 names what it does not carry over', () => {
+    const r = service('networks:', '  back:', '    ipv4_address: 10.0.0.5');
+    expect(r.command).toBe(`${HEAD}--network back busybox`);
+    expect(r.warnings).toEqual(['`networks.back.ipv4_address` is not carried over.']);
+  });
+});
+
+describe('sudo, podman and what is no run command', () => {
+  const plain = (args: string) => runToCompose(`docker run ${args}`);
+
+  it.each([
+    'sudo docker run -d nginx',
+    '$ sudo docker run -d nginx',
+    'sudo -E docker run -d nginx',
+    'sudo -u root docker run -d nginx',
+    'sudo -nu root -- docker container run -d nginx',
+    'sudo -uroot docker run -d nginx',
+    'sudo -E -g docker docker run -d nginx',
+    'sudo -E podman --log-level debug run -d nginx',
+    'sudo --user root docker run -d nginx',
+    'sudo --user=root DOCKER_HOST=tcp://h:2375 docker run -d nginx',
+    'DOCKER_BUILDKIT=1 docker run -d nginx',
+    'sudo /usr/bin/docker run -d nginx',
+    'podman run -d nginx',
+    '$ podman run -d nginx',
+    'sudo podman container run -d nginx',
+    'docker --context prod run -d nginx',
+    'docker -H tcp://h:2375 run -d nginx',
+    'sudo run -d nginx',
+  ])('%s is docker run -d nginx', (command) => {
+    expect(runToCompose(command)).toEqual(plain('-d nginx'));
+  });
+
+  it.each([
+    'podman',
+    'sudo',
+    'docker',
+    'quay.io/podman/stable podman run alpine',
+    'docker:dind docker run nginx',
+    'nginx sudo podman run',
+  ])('an image and its command stay as they are: docker run %s', (args) => {
+    const [image, ...command] = args.split(' ');
+    const r = plain(args);
+    expect(r.yaml).toContain(`image: ${image}\n`);
+    for (const word of command) expect(r.yaml).toContain(word);
+  });
+
+  it('the pieces people paste still work', () => {
+    for (const piece of ['run -d nginx', '-d nginx', 'nginx', 'quay.io/podman/stable']) {
+      expect(runToCompose(piece).ok, piece).toBe(true);
+    }
+  });
+
+  it('a Podman flag without a value does not take the next word', () => {
+    expect(runToCompose('podman run --replace --name web nginx').yaml).toBe(plain('--name web nginx').yaml);
+  });
+
+  it.each([
+    ['docker ps -a', 'docker ps'],
+    ['sudo -uroot docker ps -a', 'docker ps'],
+    ['sudo docker compose up -d', 'docker compose'],
+    ['docker pull nginx && docker run nginx', 'docker pull'],
+    ['podman build -t x .', 'podman build'],
+    ['docker container ls', 'docker container ls'],
+    ['docker nginx', 'docker nginx'],
+    ['kubectl run web --image=nginx', 'kubectl'],
+    ['sudo apt install docker', 'apt'],
+    ['cd /srv && docker run nginx', 'cd'],
+  ])('%s is refused', (command, named) => {
+    const r = runToCompose(command);
+    expect(r).toEqual({
+      ok: false,
+      warnings: [],
+      error: `\`${named}\` is not a run command. Paste a \`docker run …\` command.`,
+    });
+  });
+
+  it.each(['sudo', 'sudo docker', 'podman run', 'sudo -u root'])('%s alone has nothing to read', (command) => {
+    expect(runToCompose(command).error).toMatch(/^No arguments found/);
   });
 });

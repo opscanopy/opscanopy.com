@@ -16,9 +16,11 @@
  * result panel) stay here with `set:html` + `data-results`; their slab
  * overrides anchor on `.rx-highlight` / `.rx-results`.
  *
- * Runtime contract (imported lazily in the script):
- *   ../lib/regex-tester/engine →
+ * Runtime contract:
+ *   ../lib/regex-tester/engine → runs in a worker (src/lib/eval-worker/); the
+ *     page loads it only when no worker can start
  *     run(pattern: string, flags: string, text: string): RegexResult
+ *   ../lib/regex-tester/share →
  *     encodeState(pattern: string, flags: string, text: string): string  // hash fragment
  *     decodeState(): ShareState | null
  *   ../lib/regex-tester/types →
@@ -638,6 +640,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
   import { wireCopyButtons } from '../lib/playground-kit/copy';
   import { syncChipsByIndex, clearChips, CHIP_SELECTOR } from '../lib/playground-kit/chips';
   import { getRestoredLastInput, recordToolLastInput, wireSnapshotUI } from '../lib/tool-state/wire';
+  import { createEvalRunner } from '../lib/eval-worker/runner';
   // The HTML builders are shared with the frontmatter's build-time seed —
   // one implementation, so the no-JS markup and the live markup never drift.
   import {
@@ -647,13 +650,9 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     errorHtml,
     EMPTY_HTML,
   } from '../lib/regex-tester/render';
-  import type { RegexResult, ShareState } from '../lib/regex-tester/types';
+  import { decodeState, encodeState } from '../lib/regex-tester/share';
+  import type { RegexResult } from '../lib/regex-tester/types';
 
-  type EngineModule = {
-    run: (pattern: string, flags: string, text: string) => RegexResult;
-    encodeState: (pattern: string, flags: string, text: string) => string;
-    decodeState: () => ShareState | null;
-  };
   type Example = {
     id: string;
     label: string;
@@ -768,9 +767,8 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     // delegated listener; outcomes announced in #rx-copy-status.
     wireCopyButtons(root, { status: copyStatus });
 
-    // Lazily load the sibling engine + examples + CodeMirror + the kit's plate
+    // Lazily load the examples + CodeMirror + the kit's plate
     // theme (kept off the initial path so CM code-splits into its own chunk).
-    let engine: EngineModule;
     let examples: Example[] = [];
     let EditorState: typeof import('@codemirror/state').EditorState;
     let EditorViewCtor: typeof import('@codemirror/view').EditorView;
@@ -783,16 +781,14 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     let indentWithTab: typeof import('@codemirror/commands').indentWithTab;
     let plate: typeof import('../lib/playground-kit/cm-theme').plate;
     try {
-      const [engineMod, examplesMod, stateMod, viewMod, commandsMod, themeMod] =
+      const [examplesMod, stateMod, viewMod, commandsMod, themeMod] =
         await Promise.all([
-          import('../lib/regex-tester/engine'),
           import('../lib/regex-tester/examples'),
           import('@codemirror/state'),
           import('@codemirror/view'),
           import('@codemirror/commands'),
           import('../lib/playground-kit/cm-theme'),
         ]);
-      engine = engineMod as unknown as EngineModule;
       examples = normaliseExamples((examplesMod as { examples?: unknown }).examples);
       ({ EditorState } = stateMod);
       ({ EditorView: EditorViewCtor, keymap, lineNumbers, highlightActiveLine } = viewMod);
@@ -802,10 +798,10 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       setSummary(summaryEl, 'Error', true);
       resultsBox.innerHTML = errorHtml(
         'Could not load the tester',
-        'The regex engine failed to load. Reload the page to try again.'
+        'The editor failed to load. Reload the page to try again.'
       );
       // eslint-disable-next-line no-console
-      console.error('[RegexLogTester] engine/examples import failed:', err);
+      console.error('[RegexLogTester] editor/examples import failed:', err);
       return;
     }
 
@@ -873,47 +869,69 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       }
     }
 
-    /** Drop the `#s=...` share fragment without adding a history entry. */
-    function clearHash(): void {
+    /**
+     * The address never takes the pasted text; only "Copy link" makes a link. A
+     * page opened from one drops it as soon as the input is no longer the linked one.
+     */
+    function dropLink(): void {
+      if (!/[#&]s=/.test(window.location.hash)) return;
       try {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
       } catch {
-        /* ignore — Safari's replaceState throttle must never break input */
+        /* Safari limits replaceState; the next change tries again */
       }
     }
 
+    // Matching runs in a worker with a time limit (src/lib/eval-worker/).
+    const evaluator = createEvalRunner<[string, string, string], RegexResult>({
+      spawn: () => new Worker(new URL('../lib/eval-worker/regex.worker.ts', import.meta.url), { type: 'module' }),
+      fallback: async (pattern, flags, text) => (await import('../lib/regex-tester/engine')).run(pattern, flags, text),
+    });
+    /** A run that takes longer than this says so; quicker ones change nothing. */
+    const BUSY_AFTER_MS = 250;
+
     /**
      * Run the engine and repaint the highlight + table. Never throws.
-     * `userInitiated` gates whether the URL hash is written and the last input
-     * recorded — seeding from a bundled example, a shared link or a restored
-     * input must never itself rewrite the address bar.
+     * `userInitiated` gates whether the last input is recorded: seeding from a
+     * bundled example, a shared link or a restored input is not something the
+     * visitor typed.
      */
-    function runNow(userInitiated = true): void {
+    async function runNow(userInitiated = true): Promise<void> {
       window.clearTimeout(debounceTimer);
       const pattern = patternInput!.value;
       const flags = currentFlags();
       const text = editorView.state.doc.toString();
 
       if (pattern.length === 0) {
+        evaluator.cancel();
         patternWrap!.classList.remove('rx-pattern-wrap--error');
         highlightBox!.innerHTML = buildHighlight(text, []);
         renderEmpty(resultsBox!, summaryEl!);
         hideActions();
-        if (userInitiated) clearHash();
         return;
       }
 
-      let result: RegexResult;
+      const busy = window.setTimeout(() => setSummary(summaryEl!, 'Running…', false), BUSY_AFTER_MS);
+      let result: RegexResult | null;
       try {
-        result = engine.run(pattern, flags, text);
+        result = await evaluator.run(pattern, flags, text);
       } catch (err) {
-        result = {
-          valid: false,
-          error: err instanceof Error ? err.message : 'Unexpected error while matching.',
-          matchCount: 0,
-          matches: [],
-        };
+        // No answer (the time limit, or an engine error). That says nothing
+        // about the syntax, so the pattern field is not marked invalid.
+        patternWrap!.classList.remove('rx-pattern-wrap--error');
+        patternInput!.setAttribute('aria-invalid', 'false');
+        highlightBox!.innerHTML = buildHighlight(text, []);
+        setSummary(summaryEl!, 'Stopped', true);
+        resultsBox!.innerHTML = errorHtml(
+          'No result',
+          err instanceof Error ? err.message : 'Unexpected error while matching.',
+        );
+        hideActions();
+        return;
+      } finally {
+        window.clearTimeout(busy);
       }
+      if (result === null) return; // replaced by a newer input
 
       // A non-fatal `notice` (scan cap / match cap) is NOT a failure — the
       // pattern compiled and the matches are real, so the highlight and the
@@ -928,11 +946,10 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
       if (!ok) {
         hideActions();
-        if (userInitiated) clearHash();
         return;
       }
 
-      const hash = engine.encodeState(pattern, flags, text);
+      const hash = encodeState(pattern, flags, text);
       shareBtn!.dataset.copy =
         window.location.origin + window.location.pathname + window.location.search + hash;
       shareBtn!.hidden = false;
@@ -949,14 +966,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       ]);
       mdBtn!.hidden = false;
 
-      if (userInitiated) {
-        try {
-          window.history.replaceState(null, '', hash);
-        } catch {
-          /* ignore — Safari's replaceState throttle must never break input */
-        }
-        recordToolLastInput(SLUG, JSON.stringify({ pattern, flags, text }));
-      }
+      if (userInitiated) recordToolLastInput(SLUG, JSON.stringify({ pattern, flags, text }));
     }
 
     // Debounce so heavy patterns/large text don't thrash on every keystroke.
@@ -967,12 +977,12 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     }
 
     // Seed content: prefer a shared-state URL hash, then a restored last
-    // input, else the first example. Neither non-user seed path writes the
-    // hash or records a last-input — only a user-initiated runNow() does.
+    // input, else the first example. None of them records a last input; only a
+    // user-initiated runNow() does.
     let seed = examples[0] ?? { id: '', label: '', pattern: '', flags: '', text: '' };
     let fromShare = false;
     try {
-      const decoded = engine.decodeState();
+      const decoded = decodeState();
       if (decoded && (decoded.pattern || decoded.text)) {
         seed = {
           id: '',
@@ -1019,6 +1029,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
      * call, in the same synchronous block, so nothing flickers.
      */
     function onDocChange(): void {
+      dropLink();
       clearChips(chipsWrap);
       scheduleRun();
     }
@@ -1048,6 +1059,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         const idx = Number(chip.dataset.exampleIdx);
         if (!Number.isInteger(idx) || idx < 0 || idx >= examples.length) return;
         const ex = examples[idx];
+        dropLink();
         patternInput.value = ex.pattern;
         const want = new Set(ex.flags.split(''));
         flagInputs.forEach((c) => {
@@ -1078,6 +1090,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     // flags). Either one means the on-screen state is no longer the bundled
     // example, so the pressed chip is released.
     patternInput.addEventListener('input', () => {
+      dropLink();
       clearChips(chipsWrap);
       dismissSampleCue();
       scheduleRun();
@@ -1087,6 +1100,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     wireRunKeys(patternInput, () => runNow(true));
     flagInputs.forEach((c) => {
       c.addEventListener('change', () => {
+        dropLink();
         clearChips(chipsWrap);
         syncFlagMirror();
         runNow();
@@ -1115,6 +1129,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         const pattern = typeof obj.pattern === 'string' ? obj.pattern : '';
         const flags = typeof obj.flags === 'string' ? obj.flags : '';
         const text = typeof obj.text === 'string' ? obj.text : '';
+        dropLink();
         patternInput!.value = pattern;
         const want = new Set(flags.split(''));
         flagInputs.forEach((c) => {
@@ -1129,8 +1144,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       },
     });
 
-    // Initial paint — seeding (example or shared link) must never itself
-    // rewrite the address bar; only user-initiated evaluations do.
+    // Initial paint — a seed (example or shared link) is not the visitor's input.
     runNow(false);
   }
 

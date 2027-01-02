@@ -323,6 +323,8 @@ export const roadmaps: Roadmap[] = [
         summary: 'Git is the backbone of every DevOps workflow.',
         nodes: [
           { label: 'Git', href: 'https://git-scm.com/book', kind: 'core', desc: 'Branching, rebasing, pull requests, and trunk-based development.' },
+          { label: 'Day 17: Branching, merge vs rebase', href: '/mission-90/day/17/', kind: 'optional' },
+          { label: 'Day 18: PRs, reviews, tags, releases', href: '/mission-90/day/18/', kind: 'optional' },
         ],
       },
       {
@@ -337,6 +339,9 @@ export const roadmaps: Roadmap[] = [
         summary: 'Provision and manage cloud infrastructure on AWS.',
         nodes: [
           { label: 'AWS for DevOps engineers', guideSlug: 'aws-for-devops-engineers', kind: 'core', desc: 'IAM, EC2, VPC, S3, RDS, and cost guardrails.' },
+          { label: 'Day 76: Terraform first apply', href: '/mission-90/day/76/', kind: 'optional' },
+          { label: 'Day 77: Variables, outputs, state', href: '/mission-90/day/77/', kind: 'optional' },
+          { label: 'Day 78: Modules and workspaces', href: '/mission-90/day/78/', kind: 'optional' },
         ],
       },
       {
@@ -352,6 +357,10 @@ export const roadmaps: Roadmap[] = [
         nodes: [
           { label: 'GitHub Actions validator', href: '/github-actions-validator', kind: 'optional', desc: 'Lint your workflow YAML before it hits the runner.' },
           { label: 'GitLab CI validator', href: '/gitlab-ci-validator', kind: 'optional', desc: 'Validate .gitlab-ci.yml syntax interactively.' },
+          { label: 'Day 31: CI/CD concepts', href: '/mission-90/day/31/', kind: 'optional' },
+          { label: 'Day 32: Workflow anatomy, triggers', href: '/mission-90/day/32/', kind: 'optional' },
+          { label: 'Day 33: Jobs, matrices, secrets', href: '/mission-90/day/33/', kind: 'optional' },
+          { label: 'Day 34: Build and push an image', href: '/mission-90/day/34/', kind: 'optional' },
         ],
       },
       {
@@ -360,6 +369,8 @@ export const roadmaps: Roadmap[] = [
         nodes: [
           { label: 'PromQL explainer', href: '/promql-explainer', kind: 'optional', desc: 'Understand and build Prometheus queries step by step.' },
           { label: 'Loki alert rule tester', href: '/loki-alert-rule-tester', kind: 'optional', desc: 'Test LogQL-based alert rules against sample logs.' },
+          { label: 'Day 60: Prometheus and Grafana', href: '/mission-90/day/60/', kind: 'optional' },
+          { label: 'Day 61: Alerts, SLOs and Loki', href: '/mission-90/day/61/', kind: 'optional' },
         ],
       },
       {

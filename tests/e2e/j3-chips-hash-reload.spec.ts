@@ -11,6 +11,12 @@
  *   2. Write only on a valid, user-initiated eval — tapping a chip counts.
  *   3. Reload restores from the fragment.
  *
+ * Rules 2 and 3 hold for tools with one short value (`writesAddress: true`).
+ * Where the visitor pastes a whole file, a log or free text for a program
+ * (`writesAddress: false`), an example, typing and Run leave the address EMPTY;
+ * only Copy link makes a link, and that link, opened in a fresh page, shows the
+ * same result.
+ *
  * Tools with `hashKey: null` (5/7/10 — inputs exceed the ~2000-char cap, so
  * they omit `data-copy-link` entirely) must never write a fragment at all.
  *
@@ -20,17 +26,32 @@
 import { expect, test } from '@playwright/test';
 import {
   SEL,
+  SETTLE_MS,
   errorSignals,
+  expectAddressStaysEmpty,
+  expectSameResultInFreshPage,
+  inputOf,
   isCalm,
   openTool,
+  pressCopyLink,
   readHash,
   resultsOf,
+  setInput,
+  toolPath,
   waitForEngineReady,
+  diagnosticsOf,
 } from './_shared';
-import { TOOL_FIXTURES } from './tools.fixtures';
+import { TOOL_FIXTURES, type ToolFixture } from './tools.fixtures';
 
-/** Long enough for debounce (~130–220ms) plus the calm-error hold (~600ms). */
-const SETTLE_MS = 1_000;
+test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+
+/** What the second chip promises, for the test's name. */
+function chipPromise(fixture: ToolFixture): string {
+  if (fixture.hashKey === null) return 'writes no hash';
+  return fixture.writesAddress
+    ? `writes ${fixture.hashKey} and survives reload`
+    : 'leaves the address empty, Copy link opens the same result';
+}
 
 test.describe('J3 chips → hash → reload', () => {
   for (const fixture of TOOL_FIXTURES) {
@@ -42,9 +63,10 @@ test.describe('J3 chips → hash → reload', () => {
       expect(await readHash(page), 'boot seed must not write the deep-link hash').toBe('');
     });
 
-    test(`${fixture.slug}: chip 2 evaluates, ${
-      fixture.hashKey ? `writes ${fixture.hashKey} and survives reload` : 'writes no hash'
-    }`, async ({ page }) => {
+    test(`${fixture.slug}: chip 2 evaluates, ${chipPromise(fixture)}`, async ({
+      page,
+      browser,
+    }) => {
       await openTool(page, fixture);
 
       const chips = page.locator(SEL.chips);
@@ -65,6 +87,19 @@ test.describe('J3 chips → hash → reload', () => {
           await readHash(page),
           'this tool ships no payload deep link — it must never write a fragment',
         ).toBe('');
+        return;
+      }
+
+      if (!fixture.writesAddress) {
+        await expectAddressStaysEmpty(page, 'an example');
+        const shown = (await results.innerText()).trim();
+        expect(shown.length).toBeGreaterThan(0);
+
+        const link = await pressCopyLink(page);
+        expect(link.pathname).toBe(toolPath(fixture.slug));
+        expect(link.hash, 'the copied link carries the input').toContain(fixture.hashKey);
+        await expectAddressStaysEmpty(page, 'Copy link');
+        await expectSameResultInFreshPage(browser, link, fixture, shown);
         return;
       }
 
@@ -99,13 +134,30 @@ test.describe('J3 chips → hash → reload', () => {
         .toBe(resultsBefore);
     });
 
+    if (!fixture.writesAddress) {
+      test(`${fixture.slug}: typing and Run leave the address empty`, async ({ page }) => {
+        await openTool(page, fixture);
+        // `xssPayload` is valid input for the tool, so nothing but the rule
+        // itself keeps it out of the address.
+        await setInput(page, fixture, fixture.xssPayload);
+        await expectAddressStaysEmpty(page, 'typing');
+        await inputOf(page, fixture).focus();
+        await page.keyboard.press('ControlOrMeta+Enter');
+        await expectAddressStaysEmpty(page, 'Run');
+      });
+    }
+
     test(`${fixture.slug}: a junk hash renders a diagnostic, not a blank page`, async ({ page }) => {
       const junkKey = fixture.hashKey ?? '#s=';
       const junkHash = junkKey + encodeURIComponent(fixture.invalidInput);
       await openTool(page, fixture, { hash: junkHash });
 
       const results = resultsOf(page, fixture);
-      await expect(results, 'a junk fragment must never blank the playground').not.toBeEmpty();
+      const diagnostics = diagnosticsOf(page, fixture);
+      await expect(
+        fixture.hashKey === null ? results : diagnostics,
+        'a junk fragment must never blank the playground',
+      ).not.toBeEmpty();
 
       if (fixture.hashKey === null) {
         // No fragment contract: the unknown key is ignored and the normal boot
@@ -118,7 +170,9 @@ test.describe('J3 chips → hash → reload', () => {
 
       // The fragment IS this tool's payload, and it is invalid. Boot-seeded
       // input is not mid-composition, so the diagnostic shows without the hold.
-      await expect(results).toContainText(fixture.calmErrorString);
+      await expect(diagnostics).toContainText(fixture.calmErrorString);
+      await expect(diagnostics).toBeVisible();
+      if (fixture.errorSelector) await expect(results).toBeEmpty();
     });
   }
 });

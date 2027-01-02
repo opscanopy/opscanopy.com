@@ -6,12 +6,13 @@
  * Unlike the older findings in engine.ts, these are translated: every text
  * comes from `messages`. Visitor text is shortened here and escaped in render.ts.
  */
-import type { StepEntry } from './engine';
-import { visitReferences, type NameRef } from './expressions';
+import type { StepEntry, StepList } from './engine';
+import { isRecord as isMap, jobNames, kept, visitReferences, type NameRef } from './expressions';
 import {
   CONTEXT_PROPERTIES,
   CONTEXTS,
   HOSTED_RUNNERS,
+  RUNNER_ENDS,
   JOB_KEYS,
   JOB_NESTED_KEYS,
   REUSABLE_FORBIDDEN_KEYS,
@@ -34,10 +35,9 @@ interface Job {
   id: string;
   raw: unknown;
   line?: number;
-  steps: StepEntry[];
+  steps: StepList;
 }
 
-const isMap = (v: unknown): v is YamlMap => typeof v === 'object' && v !== null && !Array.isArray(v);
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /** Visitor text for a message: one line, at most 60 characters. */
@@ -66,16 +66,14 @@ const meantBefore = new Map<readonly string[], WeakMap<object, Set<string>>>();
 export function meantKeys(map: unknown, known: readonly string[]): Set<string> {
   const meant = new Set<string>();
   if (!isMap(map)) return meant;
-  const answers = meantBefore.get(known) ?? new WeakMap<object, Set<string>>();
-  meantBefore.set(known, answers);
-  const before = answers.get(map);
-  if (before) return before;
-  answers.set(map, meant);
-  for (const key of unknownKeys(map, known)) {
-    const near = nearestFreeKey(map, key, known);
-    if (near !== undefined) meant.add(near);
-  }
-  return meant;
+  const answers = kept(meantBefore, known, () => new WeakMap<object, Set<string>>());
+  return kept(answers, map, () => {
+    for (const key of unknownKeys(map, known)) {
+      const near = nearestFreeKey(map, key, known);
+      if (near !== undefined) meant.add(near);
+    }
+    return meant;
+  });
 }
 
 /**
@@ -88,8 +86,7 @@ type Once = (value: object, what: unknown) => boolean;
 function firstTime(): Once {
   const asked = new WeakMap<object, Set<unknown>>();
   return (value, what) => {
-    const before = asked.get(value) ?? new Set();
-    asked.set(value, before);
+    const before = kept(asked, value, () => new Set<unknown>());
     return before.size < before.add(what).size;
   };
 }
@@ -110,6 +107,9 @@ export function runNameChecks(
   keys.check(doc, WORKFLOW_KEYS, (key) => format(messages['unknownKey.workflow'], { key }));
   names.contexts(namesOutsideJobs(doc, names.collect));
 
+  /** What has been searched for names, and under which conditions. */
+  const searched = firstTime();
+
   for (const job of jobs) {
     if (!isMap(job.raw) || !once(job.raw, runNameChecks)) continue;
     const map = job.raw;
@@ -125,25 +125,33 @@ export function runNameChecks(
     );
     checkRunner(once, map, id, job.line, positions, messages, add);
 
-    for (const step of job.steps) {
+    // Jobs that share a list of steps share its findings too.
+    for (const step of once(job.steps, runNameChecks) ? job.steps.all : []) {
       if (!isMap(step.raw)) continue;
+      const line = step.line ?? job.line;
       keys.check(
         step.raw,
         STEP_KEYS,
         (key) => format(messages['unknownKey.step'], { step: step.label, job: id, key }),
-        step.line,
+        line,
       );
       if (once(step.raw, checkActionVersion)) {
-        checkActionVersion(step.raw, step, id, positions, messages, add);
+        checkActionVersion(step.raw, step, line, id, positions, messages, add);
       }
     }
 
+    const noMatrix = hasNoMatrix(map);
     const found: Hit[] = [];
-    const seen = new WeakSet<object>();
-    for (const key of Object.keys(map)) names.collect(map, key, found, seen);
+    const seen = unseen();
+    // A second search finds nothing new, unless a name depends on the job and
+    // this job has other steps or another matrix.
+    const skip: Skip = (value, free) =>
+      seen(value, free) ||
+      !searched(value, jobNames(value, free).size > 0 ? `${free}${noMatrix}${job.steps.no}` : free);
+    for (const key of Object.keys(map)) names.collect(map, key, found, skip);
     names.contexts(found);
-    if (Array.isArray(map.steps)) names.steps(found, id, job.steps);
-    if (hasNoMatrix(map)) names.matrix(found, id);
+    if (Array.isArray(map.steps)) names.steps(found, id, job.steps.ids);
+    if (noMatrix) names.matrix(found, id);
   }
 
   checkTimeZones(once, doc, positions, messages, add);
@@ -227,7 +235,7 @@ function checkRunner(
     [holder, key] = [runsOn, 'labels'];
   }
 
-  const labels: { text: string; line?: number }[] = [];
+  const labels: Label[] = [];
   const take = (parent: object, at: string | number, text: unknown): void => {
     if (typeof text !== 'string') return;
     labels.push({ text: text.trim(), line: positions.range(parent, at)?.[0] });
@@ -238,11 +246,30 @@ function checkRunner(
   else take(holder, key, value);
   if (labels.some((l) => same(l.text, 'self-hosted'))) return;
 
+  labels.push(...matrixLabels(once, job, labels, positions));
+
   const done = new Set<string>();
-  for (const { text, line } of labels) {
+  for (const { text, line, fromMatrix } of labels) {
     const lower = text.toLowerCase();
     if (text.includes('${{') || done.has(lower) || SELF_HOSTED_LABELS.includes(lower)) continue;
     done.add(lower);
+    const end = RUNNER_ENDS.find((r) => r.labels.includes(lower));
+    if (end) {
+      add({
+        id: 'runner-label-retired',
+        severity: end.severity ?? 'warning',
+        title: format(messages['runnerEnd.title'], { job: id, label: text, date: end.date }),
+        detail: messages['runnerEnd.detail'],
+        line: line ?? jobLine,
+        remediation: format(messages['runnerEnd.fix'], {
+          next: end.next[end.labels.indexOf(lower)],
+          page: end.page,
+        }),
+      });
+      continue;
+    }
+    // A matrix value may reach the job in another form, so a near miss there stays silent.
+    if (fromMatrix) continue;
     const near = nearRunner(text, HOSTED_RUNNERS);
     if (near === undefined) continue;
     add({
@@ -256,9 +283,48 @@ function checkRunner(
   }
 }
 
+interface Label {
+  text: string;
+  line?: number;
+  fromMatrix?: true;
+}
+
+/** GitHub runs at most 256 jobs from one matrix; the rest of a longer list is not read. */
+const MAX_MATRIX_VALUES = 1000;
+
+/**
+ * The values behind a label that is exactly `${{ matrix.<name> }}`, from the
+ * matrix and from `include:`. Each list and row is read once for a name, also
+ * when aliases put it into many jobs.
+ */
+function matrixLabels(once: Once, job: YamlMap, labels: Label[], positions: Positions): Label[] {
+  const matrix = isMap(job.strategy) ? job.strategy.matrix : undefined;
+  if (!isMap(matrix)) return [];
+  const out: Label[] = [];
+  const own = (map: YamlMap, key: string): unknown => (Object.hasOwn(map, key) ? map[key] : undefined);
+  for (const { text } of labels) {
+    const name = /^\$\{\{\s*matrix\.([\w-]+)\s*\}\}$/.exec(text)?.[1];
+    if (name === undefined) continue;
+    const take = (parent: object, at: string | number, value: unknown): void => {
+      if (typeof value !== 'string') return;
+      out.push({ text: value.trim(), line: positions.range(parent, at)?.[0], fromMatrix: true });
+    };
+    const read = (list: unknown, each: (item: unknown, i: number) => void): void => {
+      if (Array.isArray(list) && once(list, `runner ${name}`)) list.slice(0, MAX_MATRIX_VALUES).forEach(each);
+    };
+    const values = own(matrix, name);
+    read(values, (value, i) => take(values as unknown[], i, value));
+    read(own(matrix, 'include'), (row) => {
+      if (isMap(row) && Object.hasOwn(row, name) && once(row, `runner ${name}`)) take(row, name, row[name]);
+    });
+  }
+  return out;
+}
+
 function checkActionVersion(
   map: YamlMap,
   step: StepEntry,
+  stepLine: number | undefined,
   job: string,
   positions: Positions,
   messages: Messages,
@@ -277,7 +343,7 @@ function checkActionVersion(
     severity: 'error',
     title: format(messages['actionRef.title'], { step: step.label, job, action }),
     detail: messages['actionRef.detail'],
-    line: positions.keyLine(map, 'uses') ?? step.line,
+    line: positions.keyLine(map, 'uses') ?? stepLine,
     remediation: format(messages[fix], { action }),
   });
 }
@@ -289,12 +355,19 @@ interface Hit {
   line?: number;
 }
 
-type Collect = (parent: object, key: string, into: Hit[], seen: WeakSet<object>) => void;
+type Skip = (value: object, freeKeys: boolean) => boolean;
+type Collect = (parent: object, key: string, into: Hit[], skip: Skip) => void;
+
+/** Skips what it has met before. */
+function unseen(): Skip {
+  const seen = new WeakSet<object>();
+  return (value) => seen.has(value) || !seen.add(value);
+}
 
 /** The places outside `jobs:` where GitHub evaluates expressions. */
 function namesOutsideJobs(doc: YamlMap, collect: Collect): Hit[] {
   const found: Hit[] = [];
-  const seen = new WeakSet<object>();
+  const seen = unseen();
   for (const key of ['run-name', 'env', 'concurrency', 'defaults']) collect(doc, key, found, seen);
   for (const [path, key] of [
     ['on.workflow_call.outputs.*', 'value'],
@@ -355,16 +428,15 @@ function nameChecker(
   };
 
   /** Add every name below `parent[key]` with its line. */
-  const collect: Collect = (parent, key, into, seen) => {
+  const collect: Collect = (parent, key, into, skip) => {
     visitReferences(
       parent,
       key,
       (refs, holder, at) => {
-        const hits = placed.get(refs) ?? place(refs, positions.range(holder, at) ?? []);
-        placed.set(refs, hits);
+        const hits = kept(placed, refs, () => place(refs, positions.range(holder, at) ?? []));
         for (const hit of hits) into.push(hit);
       },
-      seen,
+      skip,
     );
   };
 
@@ -381,10 +453,7 @@ function nameChecker(
     for (const hit of hits) {
       if (reported.has(hit)) continue;
       reported.add(hit);
-      const name = nameOf(hit.ref).toLowerCase();
-      const group = groups.get(name);
-      if (group) group.push(hit);
-      else groups.set(name, [hit]);
+      kept(groups, nameOf(hit.ref).toLowerCase(), () => []).push(hit);
     }
     for (const group of groups.values()) {
       const finding = make(group[0].ref);
@@ -434,10 +503,7 @@ function nameChecker(
     }
   };
 
-  const steps = (hits: Hit[], job: string, entries: StepEntry[]): void => {
-    const known = new Set(
-      entries.flatMap(({ raw }) => (isMap(raw) && typeof raw.id === 'string' ? raw.id.toLowerCase() : [])),
-    );
+  const steps = (hits: Hit[], job: string, known: Set<string>): void => {
     // GitHub gives steps without an id one that starts with two underscores.
     const wrong = hits.filter(
       ({ ref }) =>
@@ -505,12 +571,7 @@ function checkTimeZones(
 
   // The question is slow, and one zone can stand on thousands of lines.
   const answers = new Map<string, boolean>();
-  const exists = (zone: string): boolean => {
-    const name = zone.toLowerCase();
-    const answer = answers.get(name) ?? zoneExists(zone);
-    answers.set(name, answer);
-    return answer;
-  };
+  const exists = (zone: string): boolean => kept(answers, zone.toLowerCase(), () => zoneExists(zone));
 
   for (const { value: entry } of entries) {
     if (!isMap(entry) || !Object.hasOwn(entry, 'timezone') || !once(entry, checkTimeZones)) continue;

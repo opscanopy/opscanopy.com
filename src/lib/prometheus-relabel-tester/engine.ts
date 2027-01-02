@@ -47,6 +47,8 @@
 
 import yaml from 'js-yaml';
 import { re2UnsupportedSyntax } from '../regex-safety';
+import { nearestName } from '../gha-validator/near-miss';
+import { expandQuotedText, translateTextAnchors } from './re2-syntax';
 import type {
   ChangeKind,
   LabelChange,
@@ -239,6 +241,17 @@ const VALID_ACTIONS: ReadonlySet<string> = new Set<RelabelAction>([
   'uppercase',
 ]);
 
+/** The fields of Prometheus' relabel `Config`; it refuses a file with any other. */
+const RULE_FIELDS = [
+  'source_labels',
+  'separator',
+  'target_label',
+  'regex',
+  'modulus',
+  'replacement',
+  'action',
+] as const;
+
 /** Coerce a YAML scalar to a string the way Prometheus stringifies config values. */
 function scalarToString(v: unknown): string {
   if (typeof v === 'string') return v;
@@ -253,6 +266,17 @@ function scalarToString(v: unknown): string {
 function parseRule(raw: unknown, idx: number): RelabelRule | { error: string } {
   if (!isRecord(raw)) {
     return { error: `Rule ${idx + 1} is not a mapping (expected a YAML object with fields like action, source_labels).` };
+  }
+
+  // A misspelt field would be ignored here and stop Prometheus from starting.
+  const unknown = Object.keys(raw).find((key) => !(RULE_FIELDS as readonly string[]).includes(key));
+  if (unknown !== undefined) {
+    const near = nearestName(unknown, RULE_FIELDS);
+    return {
+      error:
+        `Rule ${idx + 1}: unknown field \`${unknown}\`. ` +
+        (near ? `Did you mean \`${near}\`?` : `Known fields: ${RULE_FIELDS.join(', ')}.`),
+    };
   }
 
   // source_labels: a list of label names (a bare string is accepted as one).
@@ -312,8 +336,9 @@ function parseRule(raw: unknown, idx: number): RelabelRule | { error: string } {
  *  Prometheus compiles relabel regexes with Go's `regexp` (RE2), which differs
  *  from JavaScript in two ways that matter here:
  *
- *    1. SPELLING. RE2 writes named groups as `(?P<name>…)` and accepts a leading
- *       inline flag group `(?i)` / `(?s)` / `(?m)`. Both are valid Prometheus
+ *    1. SPELLING. RE2 writes named groups as `(?P<name>…)`, anchors as `\A` and
+ *       `\z`, literal text as `\Q…\E`, and accepts a leading inline flag group
+ *       `(?i)` / `(?s)` / `(?m)`. All are valid Prometheus
  *       config and must be TRANSLATED, not rejected. Constructs that genuinely
  *       have no JavaScript equivalent (POSIX classes like `[[:alpha:]]`, `(?U)`)
  *       must be refused BY NAME — never with a bare "invalid regex", and never
@@ -501,11 +526,13 @@ function scanRe2(pattern: string): Re2Scan {
  * JavaScript engine backtrack catastrophically, returns a specific `error`.
  */
 function compileRegex(pattern: string): CompileResult {
+  // `\Q…\E` first: what stands between the marks is text, not syntax.
+  let body = expandQuotedText(pattern);
+
   // RE2 rejects these, so Prometheus would refuse the config outright.
-  const re2Bad = re2UnsupportedSyntax(pattern);
+  const re2Bad = re2UnsupportedSyntax(body);
   if (re2Bad) return { error: `uses ${re2Bad}, so Prometheus fails to load this config.` };
 
-  let body = pattern;
   let flags = '';
 
   const addFlags = (set: string): string | null => {
@@ -540,8 +567,9 @@ function compileRegex(pattern: string): CompileResult {
     }
   }
 
-  // 2. Translate RE2 spelling (`(?P<name>` → `(?<name>`) and collect hazards.
-  const scan = scanRe2(body);
+  // 2. Translate RE2 spelling (`\A`, `\z`, `(?P<name>` → `(?<name>`) and
+  //    collect hazards.
+  const scan = scanRe2(translateTextAnchors(body, flags.includes('m')));
   body = scan.body;
 
   if (scan.posix) {

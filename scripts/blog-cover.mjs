@@ -175,8 +175,13 @@ function titleLayout(lines, size) {
   const { sans } = fonts();
   const lh = Math.round(size * 1.14);
   const first = TITLE_LAST_BASELINE - (lines.length - 1) * lh;
-  const placed = lines.map((text, i) => ({ text, y: first + i * lh }));
-  const boxes = placed.flatMap((l) => glyphBoxes(sans, l.text, X, l.y, size));
+  const placed = lines.map((text, i) => {
+    const y = first + i * lh;
+    // A first letter such as "j" reaches left of its origin: start it further right.
+    const over = X - Math.min(...glyphBoxes(sans, text, X, y, size).map((b) => b.x1));
+    return { text, y, x: over > 0.01 ? X + over : X };
+  });
+  const boxes = placed.flatMap((l) => glyphBoxes(sans, l.text, l.x, l.y, size));
   return { placed, boxes };
 }
 
@@ -250,7 +255,7 @@ export function renderCover(post, numbers) {
     kind === 'incident' ? 'traffic' : 'mute',
     CAPTION,
   );
-  const titleSvg = title.placed.map((l) => textPath(fonts().sans, l.text, X, l.y, title.size, { fill: INK.fg })).join('\n');
+  const titleSvg = title.placed.map((l) => textPath(fonts().sans, l.text, l.x, l.y, title.size, { fill: INK.fg })).join('\n');
   const stamp = `<metadata data-generator="${COVER_GENERATOR}" data-slug="${esc(post.slug)}" data-title="${esc(post.title)}" data-cap="${esc(cap)}"/>`;
   const svg = svgDoc(
     icon.ariaLabel,

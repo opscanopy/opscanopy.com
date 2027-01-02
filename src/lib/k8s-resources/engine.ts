@@ -58,7 +58,8 @@ const DECIMAL: Record<string, bigint> = {
  */
 function parseCpu(raw: string): number | null {
   const s = raw.trim();
-  if (s.length === 0) return null;
+  // Kubernetes' own grammar: digits, then "m" or an exponent, never both.
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:m|[eE][+-]?\d+)?$/.test(s)) return null;
   if (/m$/.test(s)) {
     const n = Number(s.slice(0, -1));
     if (!Number.isFinite(n) || n < 0) return null;

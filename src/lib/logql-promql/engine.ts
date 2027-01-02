@@ -21,6 +21,8 @@
  *   • PromQL range functions:      rate / irate / increase / count_over_time /
  *       sum_over_time / avg_over_time / max_over_time / min_over_time (<m>[5m])
  *   • Vector aggregations:  sum / avg / min / max / count by(...) / without(...)
+ *   • Comparisons and arithmetic with a NUMBER around the query, kept as written.
+ *     A second query in the line is refused: see `splitAroundQuery`.
  *
  * Gaps we explain rather than guess (see notes):
  *   • LogQL line filters (|= "x", |~ "re", != …) and pipeline stages (| json,
@@ -179,9 +181,13 @@ function extractSelector(
  * ──────────────────────────────────────────────────────────────────────── */
 
 /** LogQL range-aggregations → the closest PromQL range function. */
-const LOGQL_RANGE_TO_PROMQL: Record<string, { fn: string; note?: string }> = {
+const LOGQL_RANGE_TO_PROMQL: Record<string, { fn: string; note?: string; noteFirst?: boolean }> = {
   rate: { fn: 'rate' },
-  count_over_time: { fn: 'count_over_time' },
+  count_over_time: {
+    fn: 'increase',
+    note: 'count_over_time counts log lines. Prometheus keeps such a count in a counter, so it became increase(), which estimates how much the counter grew and can give a fraction. PromQL has a count_over_time too, but it counts scrapes, not events.',
+    noteFirst: true,
+  },
   bytes_rate: {
     fn: 'rate',
     note: 'bytes_rate measures bytes/second of log volume — there is no PromQL counterpart. Mapped to rate() over a placeholder counter; point it at a real bytes metric.',
@@ -194,7 +200,7 @@ const LOGQL_RANGE_TO_PROMQL: Record<string, { fn: string; note?: string }> = {
   avg_over_time: { fn: 'avg_over_time' },
   max_over_time: { fn: 'max_over_time' },
   min_over_time: { fn: 'min_over_time' },
-  first_over_time: { fn: 'min_over_time', note: 'PromQL has no first_over_time; min_over_time used as a stand-in.' },
+  first_over_time: { fn: 'first_over_time', note: 'first_over_time needs Prometheus 3.14.' },
   last_over_time: { fn: 'last_over_time' },
   stdvar_over_time: { fn: 'stdvar_over_time' },
   stddev_over_time: { fn: 'stddev_over_time' },
@@ -214,6 +220,7 @@ const PROMQL_RANGE_TO_LOGQL: Record<string, { fn: string; note?: string }> = {
   avg_over_time: { fn: 'avg_over_time' },
   max_over_time: { fn: 'max_over_time' },
   min_over_time: { fn: 'min_over_time' },
+  first_over_time: { fn: 'first_over_time' },
   last_over_time: { fn: 'last_over_time' },
   stdvar_over_time: { fn: 'stdvar_over_time' },
   stddev_over_time: { fn: 'stddev_over_time' },
@@ -251,11 +258,22 @@ interface OuterAgg {
   tail: string;
 }
 
+/** Index of the quote that ends the quoted text at `text[i]` (or the last index). */
+function skipQuoted(text: string, i: number): number {
+  const q = text[i];
+  let j = i + 1;
+  while (j < text.length && text[j] !== q) j += text[j] === '\\' && q !== '`' ? 2 : 1;
+  return Math.min(j, text.length - 1);
+}
+
+const isQuote = (c: string): boolean => c === '"' || c === "'" || c === '`';
+
 /** Find the matching close paren for the open paren at `text[openIdx]`. */
 function matchParen(text: string, openIdx: number): number {
   let depth = 0;
   for (let i = openIdx; i < text.length; i += 1) {
-    if (text[i] === '(') depth += 1;
+    if (isQuote(text[i])) i = skipQuoted(text, i);
+    else if (text[i] === '(') depth += 1;
     else if (text[i] === ')') {
       depth -= 1;
       if (depth === 0) return i;
@@ -328,6 +346,166 @@ function peelOuterAgg(text: string): OuterAgg | null | { error: string } {
   }
 
   return { op, grouping, labels, inner, tail: leftover.trim() };
+}
+
+/* ────────────────────────────────────────────────────────────────────────
+ * Calculations around the query
+ *
+ * `100 * rate(x[5m]) > 5` is one query with arithmetic around it. Both languages
+ * read that arithmetic the same way, so it is kept as written. A second QUERY in
+ * the line is refused: converting only one side gives half of each language, and
+ * without its line filter an error ratio divides a query by itself.
+ * ──────────────────────────────────────────────────────────────────────── */
+
+/** What stands around a query: the signs, and whether another query is in it. */
+interface Around {
+  secondQuery: boolean;
+  /** The operator beside the other query, else the last one; null when what follows is no query. */
+  op: string | null;
+  /** Where the first thing that is not a number, sign or bracket starts. */
+  end: number;
+}
+
+const NUMBER_RE = /^(?:0x[0-9a-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?![\w.])/i;
+const SIGN_RE = /^(?:==|!=|>=|<=|[-+*/%^<>])/;
+const WORD_RE = /^[\p{L}_][\p{L}\p{N}_:]*/u;
+
+/** Read numbers, signs and brackets from the start of `text` until something else comes. */
+function readAround(text: string): Around {
+  let op: string | null = null;
+  // After a sign or an opening bracket, `-` belongs to the number behind it.
+  let afterSign = false;
+  let i = 0;
+  while (i < text.length) {
+    const rest = text.slice(i);
+    if (rest[0] === '#') break; // a comment runs to the end of the line
+    const number = NUMBER_RE.exec(rest);
+    if (number) {
+      afterSign = false;
+      i += number[0].length;
+      continue;
+    }
+    const sign = SIGN_RE.exec(rest);
+    if (sign) {
+      if (!afterSign) op = sign[0];
+      afterSign = true;
+      i += sign[0].length;
+      continue;
+    }
+    // `5m`: a duration is neither a number nor a second query.
+    if (/^\d/.test(rest)) return { secondQuery: true, op: null, end: i };
+    const word = WORD_RE.exec(rest)?.[0] ?? '';
+    if (/^(?:and|or|unless|atan2)$/i.test(word)) return { secondQuery: true, op: word, end: i };
+    if (rest[0] === '{' || (word && !/^(?:bool|inf|nan)$/i.test(word))) return { secondQuery: true, op, end: i };
+    if (word ? !/bool/i.test(word) : rest[0] === ')') afterSign = false;
+    else if (rest[0] === '(') afterSign = true;
+    i += word.length || 1;
+  }
+  return { secondQuery: false, op, end: text.length };
+}
+
+/** Length of the query at the start of `text`: a call, or a selector with its modifiers. */
+function queryLength(text: string, toPromql: boolean): number {
+  const name = /^[A-Za-z_:][A-Za-z0-9_:]*/.exec(text)?.[0] ?? '';
+  const body = name.length + (/^\s*/.exec(text.slice(name.length))?.[0].length ?? 0);
+
+  if (name && text[body] === '(') {
+    const close = matchParen(text, body);
+    if (close === -1) return text.length;
+    // LogQL lets a range aggregation carry its own grouping.
+    const grouping = toPromql ? /^\s*(?:by|without)\s*\([^)]*\)/.exec(text.slice(close + 1)) : null;
+    return close + 1 + (grouping?.[0].length ?? 0);
+  }
+  // A log selector without a range aggregation is no metric query: read it whole.
+  if (toPromql) return text.length;
+
+  let end = name.length;
+  if (text[body] === '{') {
+    let close = body;
+    while (close < text.length && text[close] !== '}') {
+      close = isQuote(text[close]) ? skipQuoted(text, close) + 1 : close + 1;
+    }
+    end = Math.min(close + 1, text.length);
+  }
+  const modifiers = /^(?:\s*(?:\[[^\]]*\]|offset\s+-?\w+|@\s*(?:\w+\(\s*\)|[\d.]+)))+/i.exec(text.slice(end));
+  return end + (modifiers?.[0].length ?? 0);
+}
+
+interface SplitQuery {
+  /** Numbers, signs and opening brackets in front, as written. */
+  lead: string;
+  query: string;
+  /** What follows the query, trimmed. */
+  tail: string;
+}
+
+/** Split `1 - rate(x[5m]) > 0` into what stands before, the query, and what follows. */
+function splitAroundQuery(text: string, toPromql: boolean): SplitQuery {
+  const start = readAround(text);
+  const lead = text.slice(0, start.end);
+  // Nothing but numbers, or a lead no operator ends: let the translator refuse it.
+  if (!start.secondQuery || (lead.trim() !== '' && !/[-+*/%^<>=(]\s*(?:bool\s*)?$/i.test(lead))) {
+    return { lead: '', query: text, tail: '' };
+  }
+  const rest = text.slice(lead.length);
+  const length = queryLength(rest, toPromql);
+  return { lead, query: rest.slice(0, length).trim(), tail: rest.slice(length).trim() };
+}
+
+/** Is there a line filter, parser or other pipeline stage in this LogQL query? */
+function hasPipeline(query: string): boolean {
+  // One pass, so a long line cannot slow it down: quoted text becomes one `"`, and
+  // what stands in braces (`env=~"a|b"`) is left out.
+  let bare = '';
+  let inBraces = false;
+  for (let i = 0; i < query.length; i += 1) {
+    const c = query[i];
+    if (isQuote(c)) i = skipQuoted(query, i);
+    if (c === '{') inBraces = true;
+    else if (c === '}') inBraces = false;
+    else if (!inBraces) bare += isQuote(c) ? '"' : c;
+  }
+  return /\||!~|!=\s*"/.test(bare);
+}
+
+/** The error for a tail that is more than a calculation with a number, else null. */
+function tailError(tail: string, wholeQuery: string, toPromql: boolean, lead: string): string | null {
+  const around = readAround(tail);
+  if (!around.secondQuery) {
+    // Only numbers, signs and `bool` are left here, and perhaps a comment.
+    const odd = !toPromql && /inf|nan|0x\w+/i.exec(`${lead} ${tail}`.replace(/#.*/g, ''));
+    return odd
+      ? `LogQL has no “${odd[0]}”, only numbers such as 0.5 or 1e9.`
+      : null;
+  }
+  if (around.op === null) {
+    return (
+      `Could not read “${tail}” behind the query. Only a comparison or a calculation ` +
+      'with a number can stand there.'
+    );
+  }
+  return (
+    'This is a calculation with two queries, and only one can be converted at a time. ' +
+    `Convert each side of “${around.op}” on its own, then join the results with “${around.op}” again.` +
+    (toPromql && hasPipeline(wholeQuery)
+      ? ' Mind the line filter or parser: PromQL has none. Without it both sides of an error ratio ' +
+        'are the same query, and the result is always 1. Each side needs its own metric.'
+      : '')
+  );
+}
+
+/** Put the untouched calculation back around the converted query, and say so. */
+function rejoin(lead: string, converted: string, tail: string, notes: string[]): string {
+  const sameMeaning =
+    'comparison and binary operators have the same meaning in both languages. ' +
+    'Verify it against your data.';
+  if (lead) {
+    notes.push(`Carried the leading expression “${lead.trim()}” through unchanged — ${sameMeaning}`);
+  }
+  if (tail) {
+    notes.push(`Carried the trailing expression “${tail}” through unchanged — ${sameMeaning}`);
+  }
+  return `${lead}${converted}${tail && !tail.startsWith(')') ? ' ' : ''}${tail}`;
 }
 
 /* ────────────────────────────────────────────────────────────────────────
@@ -427,7 +605,10 @@ function logqlRangeToPromql(text: string, notes: string[]): string | { error: st
       ).join(', ')}.`,
     };
   }
-  if (map.note) notes.push(map.note);
+  if (map.note) {
+    if (map.noteFirst) notes.unshift(map.note);
+    else notes.push(map.note);
+  }
 
   const { lead, body } = takeLeadingScalar(call.fn, call.body, notes);
 
@@ -504,7 +685,12 @@ function promqlRangeToLogql(text: string, notes: string[]): string | { error: st
   if (!call) {
     const extracted = extractSelector(text);
     if (extracted && 'error' in extracted) return extracted;
-    if (!extracted && !/^[A-Za-z_:][A-Za-z0-9_:]*$/.test(text.trim())) {
+    // The selector has to be the whole text. `topk(5, rate(x{…}[5m]))` holds one
+    // too, and wrapping that would drop everything around it.
+    const isBare = extracted
+      ? extracted.before === extracted.selector.metric && /^(?:$|\[|@|offset\b)/i.test(extracted.after)
+      : /^[A-Za-z_:][A-Za-z0-9_:]*$/.test(text.trim());
+    if (!isBare) {
       return {
         error:
           'Could not recognise a PromQL query. Expected something like ' +
@@ -533,6 +719,13 @@ function promqlRangeToLogql(text: string, notes: string[]): string | { error: st
     };
   }
   if (map.note) notes.push(map.note);
+  // Loki reads a number out of a log line only through unwrap.
+  if (!/^rate|^count/.test(map.fn)) {
+    notes.push(
+      `Loki refuses ${map.fn}() without unwrap and the label that holds the number, ` +
+        'e.g. {…} | logfmt | unwrap duration [5m].',
+    );
+  }
 
   const { lead, body } = takeLeadingScalar(call.fn, call.body, notes);
 
@@ -621,15 +814,36 @@ export function convert(direction: Direction, query: string): ConvertResult {
   const toPromql = direction === 'logql-to-promql';
 
   // ── Peel an optional outer vector aggregation (sum/avg/… by/without(...)). ──
-  const peeled = peelOuterAgg(trimmed);
+  const outer = splitAroundQuery(trimmed, toPromql);
+  const peeled = peelOuterAgg(trimmed.slice(outer.lead.length));
   if (peeled && 'error' in peeled) return fail(peeled.error, notes);
 
-  const translateRange =
-    toPromql
-      ? (inner: string) => logqlRangeToPromql(inner, notes)
-      : (inner: string) => promqlRangeToLogql(inner, notes);
+  // One query, with or without a calculation around it.
+  const translateRange = (text: string): string | { error: string } => {
+    const part = splitAroundQuery(text, toPromql);
+    const bad = tailError(part.tail, trimmed, toPromql, part.lead);
+    if (bad) return { error: bad };
+    // Brackets alone, `(up{job="x"})`, are no calculation.
+    const signs = `${part.lead} ${part.tail}`.replace(/#.*/g, '');
+    if (!toPromql && /[-+*/%^<>=]/.test(signs) && !parseCall(part.query)) {
+      const compares = /[<>]|[=!]=/.test(signs);
+      return {
+        error:
+          `A bare selector with a ${compares ? 'comparison' : 'calculation'} has no LogQL form: ` +
+          `“${part.query}” is a stored value, and Loki can only count or measure log lines. ` +
+          'Put a range function around it first, e.g. rate(…[5m]).',
+      };
+    }
+    const converted = toPromql
+      ? logqlRangeToPromql(part.query, notes)
+      : promqlRangeToLogql(part.query, notes);
+    return typeof converted === 'string' ? rejoin(part.lead, converted, part.tail, notes) : converted;
+  };
 
   if (peeled) {
+    const bad = tailError(peeled.tail, trimmed, toPromql, outer.lead);
+    if (bad) return fail(bad);
+
     // Note operators that aren't symmetric across the languages.
     if (peeled.op === 'count_values') {
       notes.push(
@@ -649,18 +863,10 @@ export function convert(direction: Direction, query: string): ConvertResult {
         ? ''
         : ` ${peeled.grouping}(${peeled.labels.join(', ')})`;
     // Re-append anything that trailed the aggregation (a threshold comparison
-    // or binary operator). Both languages accept these verbatim, so carrying
-    // them through is a truer translation than dropping them — and dropping
-    // them silently inverted the meaning of every alert-rule expression.
-    const tail = peeled.tail ? ` ${peeled.tail}` : '';
-    if (tail) {
-      notes.push(
-        `Carried the trailing expression “${peeled.tail}” through unchanged — ` +
-          'comparison and binary operators have the same meaning in both languages. ' +
-          'Verify it against your data.',
-      );
-    }
-    const output = `${peeled.op}${grouping}(${innerOut})${tail}`;
+    // or binary operator with a number). Both languages accept these verbatim,
+    // so carrying them through is a truer translation than dropping them — and
+    // dropping them silently inverted the meaning of every alert-rule expression.
+    const output = rejoin(outer.lead, `${peeled.op}${grouping}(${innerOut})`, peeled.tail, notes);
     return { output, notes };
   }
 
