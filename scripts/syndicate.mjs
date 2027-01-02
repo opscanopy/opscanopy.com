@@ -12,6 +12,7 @@
 //   node scripts/syndicate.mjs --target devto --publish
 //   node scripts/syndicate.mjs --limit 3 --publish  # drip a few at a time
 //   node scripts/syndicate.mjs --only <slug> --show-payload   # dry run, print payload
+//   node scripts/syndicate.mjs --only <slug>,<slug> --target devto --publish
 //
 // Credentials come from the environment, never from a file in the repo:
 //   DEVTO_API_KEY   dev.to -> Settings -> Extensions -> DEV Community API Keys
@@ -80,6 +81,12 @@ const ONLY_TARGET = flag('--target', null);
  * push something now (a page just launched), this posts exactly that.
  */
 const ONLY_SLUG = flag('--only', null);
+/** Several slugs, separated by commas, go out in one session: `--only a,b`. */
+const ONLY_SLUGS = ONLY_SLUG
+  ? ONLY_SLUG.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  : null;
 
 /**
  * Publishing is capped, deliberately and by default.
@@ -619,16 +626,21 @@ for (const target of TARGETS) {
   // filter them out; link-broadcast targets keep them.
   let eligible = byUrl ? posts : posts.filter((p) => p.body.trim().length > 0);
 
-  if (ONLY_SLUG) {
-    const match = eligible.filter((p) => p.slug === ONLY_SLUG);
-    if (!match.length) {
-      const bodyless = posts.find((p) => p.slug === ONLY_SLUG && !p.body.trim());
-      console.log(
-        `   --only ${ONLY_SLUG}: ` +
-          (bodyless
-            ? 'that piece has no article body, so it can only go to a link target.'
-            : 'no piece with that slug.'),
-      );
+  if (ONLY_SLUGS) {
+    // In the order asked for. One unknown slug stops the target: sending half
+    // of what was asked for is worse than sending nothing.
+    const match = ONLY_SLUGS.map((slug) => eligible.find((p) => p.slug === slug));
+    const missing = ONLY_SLUGS.filter((_slug, i) => !match[i]);
+    if (missing.length) {
+      for (const slug of missing) {
+        const bodyless = posts.find((p) => p.slug === slug && !p.body.trim());
+        console.log(
+          `   --only ${slug}: ` +
+            (bodyless
+              ? 'that piece has no article body, so it can only go to a link target.'
+              : 'no piece with that slug.'),
+        );
+      }
       continue;
     }
     eligible = match;

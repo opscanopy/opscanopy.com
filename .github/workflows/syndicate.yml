@@ -51,6 +51,14 @@ on:
         description: 'Max pieces per run. Keep at 2; 3+ risks looking like a dump.'
         type: string
         default: '2'
+      only:
+        description: 'Only these slugs, separated by commas. Empty: the next pieces of the queue. With publish OFF this only previews them.'
+        type: string
+        default: ''
+      target:
+        description: 'Only this target: devto or bluesky. Empty: both.'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -83,7 +91,8 @@ jobs:
   publish:
     # Manual only. Never on a schedule, never on push. Somebody has to tick
     # "publish" in the Actions tab, which is the point — see the note above.
-    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+    # With `only` filled in and `publish` off, the job runs its preview step alone.
+    if: github.event_name == 'workflow_dispatch' && (inputs.publish == true || inputs.only != '')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -93,6 +102,32 @@ jobs:
         with:
           node-version: 22
 
+      # The form's values reach the shell as environment variables and are
+      # checked there, so nothing typed into the form can run as a command.
+      - name: Read the options
+        env:
+          LIMIT: ${{ inputs.limit || '2' }}
+          ONLY: ${{ inputs.only }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          case "$LIMIT" in ''|*[!0-9]*) echo "limit must be a number"; exit 1 ;; esac
+          opts="--limit $LIMIT"
+          preview=""
+          if [ -n "$ONLY" ]; then
+            case "$ONLY" in *[!a-z0-9,-]*) echo "only: slugs hold a-z, 0-9 and -, separated by commas"; exit 1 ;; esac
+            opts="$opts --only $ONLY"
+            preview="--show-payload"
+          fi
+          if [ -n "$TARGET" ]; then
+            case "$TARGET" in
+              devto|bluesky) opts="$opts --target $TARGET" ;;
+              *) echo "target must be devto or bluesky"; exit 1 ;;
+            esac
+          fi
+          echo "SYNDICATE_OPTS=$opts" >> "$GITHUB_ENV"
+          echo "PREVIEW_OPTS=$preview" >> "$GITHUB_ENV"
+          echo "options: $opts"
+
       # Dry run first, always, and print it. If the publish step then does
       # something unexpected, the log above it shows exactly what was intended.
       - name: Preview the queue
@@ -100,18 +135,20 @@ jobs:
           DEVTO_API_KEY: ${{ secrets.DEVTO_API_KEY || secrets.DEVTO }}
           BLUESKY_HANDLE: ${{ secrets.BLUESKY_HANDLE }}
           BLUESKY_APP_PASSWORD: ${{ secrets.BLUESKY_APP_PASSWORD }}
-        run: node scripts/syndicate.mjs --limit ${{ inputs.limit || '2' }}
+        run: node scripts/syndicate.mjs $SYNDICATE_OPTS $PREVIEW_OPTS
 
       - name: Publish
+        if: inputs.publish == true
         env:
           DEVTO_API_KEY: ${{ secrets.DEVTO_API_KEY || secrets.DEVTO }}
           BLUESKY_HANDLE: ${{ secrets.BLUESKY_HANDLE }}
           BLUESKY_APP_PASSWORD: ${{ secrets.BLUESKY_APP_PASSWORD }}
-        run: node scripts/syndicate.mjs --limit ${{ inputs.limit || '2' }} --publish
+        run: node scripts/syndicate.mjs $SYNDICATE_OPTS --publish
 
       # A canonical that failed to set is the one error worth catching straight
       # away, while the article is minutes old rather than a week.
       - name: Verify canonicals immediately
+        if: inputs.publish == true
         env:
           DEVTO_API_KEY: ${{ secrets.DEVTO_API_KEY || secrets.DEVTO }}
         run: node scripts/devto-sync.mjs --apply
