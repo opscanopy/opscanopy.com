@@ -20,6 +20,8 @@
  *       => { valid: boolean; error?: string; output: string; bytes?: number; note?: string }
  *   ../lib/base64-codec/examples →
  *     examples: { id; label; input; mode: 'encode' | 'decode'; urlSafe: boolean }[]
+ *   ../lib/base64-codec/secret → a whole Kubernetes Secret, key by key. Brings
+ *     js-yaml with it, so it loads only when the text to decode holds a `:`.
  */
 // Build-time import of the same `examples` the client script loads lazily.
 // Used ONLY to server-render the example chips below, so the static HTML
@@ -95,7 +97,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
           </button>
         </div>
 
-        <label class="b64-check" for="b64-urlsafe">
+        <label class="b64-check check-row" for="b64-urlsafe">
           <input
             id="b64-urlsafe"
             type="checkbox"
@@ -138,6 +140,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       </p>
       <RunHint id="b64-run-hint" />
       <SnapshotBar prefix="b64" />
+      <p id="b64-no-save" class="b64-hint caption text-mute" hidden>A Secret is not saved.</p>
     </div>
 
     {/* ── Output — the L2 instrument (dark in both themes) under its figure
@@ -159,6 +162,10 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         />
       </Fragment>
       <p class="caption text-inverse-mute mb-3">No share links on this tool — inputs may be secrets.</p>
+      <p id="b64-secret-hint" class="body-sm mb-3 text-inverse-fg" hidden>
+        This looks like a Kubernetes Secret.
+        <button type="button" id="b64-decode-secret" class="btn btn-inverse btn-sm ml-2">Decode this Secret</button>
+      </p>
       {/* Seeded at build time (see `seedHtml` above) so the encoded answer is
           in the static HTML; the script re-renders it into this same node. */}
       <div id="b64-output" class="b64-output" set:html={seedHtml} data-results></div>
@@ -380,12 +387,11 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     box-shadow: var(--shadow-hairline);
   }
 
-  /* Hand-off buttons ("Decode as JWT →", "Hash this text →") under the
-     result. render.ts emits them as `<button data-handoff-to>` in a
-     `-chips` row; global.css lays the row out and draws the LINK form
-     (`a[class$='-chip']`), so the button form takes the same slab chip
-     recipe here, keyed on its hook rather than its render.ts class. */
-  .b64-output :global(button[data-handoff-to]) {
+  /* The buttons in the result: the hand-off chips ("Hash this text →") and
+     Show / Copy of a Secret. global.css lays the chip row out and draws the
+     LINK form (`a[class$='-chip']`); the button form takes the same slab chip
+     recipe here. */
+  .b64-output :global(button) {
     display: inline-flex;
     align-items: center;
     min-height: var(--control-h-sm);
@@ -403,16 +409,16 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       background-color var(--dur-fast) var(--ease-brand),
       box-shadow var(--dur-fast) var(--ease-brand);
   }
-  .b64-output :global(button[data-handoff-to]:hover) {
+  .b64-output :global(button:hover) {
     background: #ffffff14;
     box-shadow: inset 0 0 0 1px var(--color-inverse-control-edge);
   }
-  .b64-output :global(button[data-handoff-to]:focus-visible) {
+  .b64-output :global(button:focus-visible) {
     outline: 2px solid var(--color-inverse-brand);
     outline-offset: 1px;
   }
   @media (pointer: coarse) {
-    .b64-output :global(button[data-handoff-to]) {
+    .b64-output :global(button) {
       min-height: var(--control-h-lg);
     }
   }
@@ -447,6 +453,100 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
   .b64-output :global(.b64-result__note) {
     color: var(--color-inverse-brand);
   }
+
+  /* One line under a result that Kubernetes would refuse, and a whole Secret:
+     one table for each, key names as written (never upper case). */
+  .b64-output :global(:is(.b64-strict, .b64-secret__error, .b64-secret__note)) {
+    margin-top: 8px;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--color-inverse-mute);
+    overflow-wrap: anywhere;
+  }
+  .b64-output :global(.b64-strict) {
+    color: var(--color-inverse-accent);
+  }
+  .b64-output :global(.b64-secret__error) {
+    color: var(--color-inverse-error);
+  }
+  .b64-output :global(.b64-secret h3) {
+    margin-top: 16px;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    line-height: 20px;
+    color: var(--color-inverse-mute);
+    overflow-wrap: anywhere;
+  }
+  .b64-output :global(.b64-secret h3 strong) {
+    font-weight: 600;
+    color: var(--color-inverse-fg);
+  }
+  .b64-output :global(.b64-secret h3 span) {
+    margin-left: 8px;
+  }
+  .b64-output :global(.b64-secret table) {
+    width: 100%;
+    margin-top: 8px;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--color-inverse-fg);
+  }
+  .b64-output :global(.b64-secret :is(th, td)) {
+    padding: 8px 16px 8px 0;
+    border-top: 1px solid var(--color-inverse-hairline);
+    font-weight: 400;
+    text-align: left;
+    vertical-align: top;
+  }
+  .b64-output :global(.b64-secret thead th) {
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--color-inverse-mute);
+  }
+  .b64-output :global(.b64-secret thead th:first-child) {
+    width: 28%;
+  }
+  .b64-output :global(.b64-secret thead th:nth-child(2)) {
+    width: 128px;
+  }
+  .b64-output :global(.b64-secret tbody th) {
+    overflow-wrap: anywhere;
+  }
+  .b64-output :global(.b64-secret td:nth-child(2)) {
+    color: var(--color-inverse-mute);
+  }
+  .b64-output :global(.b64-secret td:last-child) {
+    padding-right: 0;
+  }
+  .b64-output :global(.b64-secret code) {
+    display: block;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .b64-output :global(.b64-secret td > span) {
+    display: flex;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  @media (max-width: 479px) {
+    .b64-output :global(.b64-secret thead) {
+      display: none;
+    }
+    .b64-output :global(.b64-secret :is(table, tbody, tr, th, td)) {
+      display: block;
+    }
+    .b64-output :global(.b64-secret td) {
+      padding-top: 0;
+      border-top: none;
+    }
+    .b64-output :global(.b64-secret tbody th) {
+      padding-bottom: 0;
+    }
+  }
 </style>
 
 <script>
@@ -456,7 +556,9 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
   import { wireSnapshotUI } from '../lib/tool-state/wire';
   import { wireCopyButtons } from '../lib/playground-kit/copy';
   import { syncChipsByIndex, CHIP_SELECTOR } from '../lib/playground-kit/chips';
+  import { mustNotStore } from '../lib/base64-codec/guard';
   import type { Base64Result } from '../lib/base64-codec/types';
+  import type { SecretRow } from '../lib/base64-codec/secret';
 
   type Mode = 'encode' | 'decode';
   type Result = Base64Result;
@@ -465,6 +567,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
   const ROOT_SEL = '.b64-pg';
   const DEBOUNCE_MS = 140;
+  const ERROR_HOLD_MS = 600;
 
   function boot(): void {
     document.querySelectorAll<HTMLElement>(ROOT_SEL).forEach((root) => {
@@ -502,6 +605,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
   function setSummary(summary: HTMLElement, text: string, isError: boolean): void {
     summary.textContent = text;
+    summary.classList.add('whitespace-nowrap');
     summary.classList.toggle('text-inverse-error', isError);
     summary.classList.toggle('text-inverse-mute', !isError);
   }
@@ -518,6 +622,9 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     const copyBtn = el<HTMLButtonElement>(root, '#b64-copy');
     const copyStatus = el<HTMLElement>(root, '#b64-copy-status');
     const clearBtn = el<HTMLButtonElement>(root, '#b64-clear');
+    const noSave = el<HTMLElement>(root, '#b64-no-save');
+    const secretHint = el<HTMLElement>(root, '#b64-secret-hint');
+    const decodeSecretBtn = el<HTMLButtonElement>(root, '#b64-decode-secret');
     const snapSaveBtn = el<HTMLButtonElement>(root, '#b64-snap-save');
     const snapSelect = el<HTMLSelectElement>(root, '#b64-snap-select');
     const snapDeleteBtn = el<HTMLButtonElement>(root, '#b64-snap-delete');
@@ -532,6 +639,9 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       !copyBtn ||
       !copyStatus ||
       !clearBtn ||
+      !noSave ||
+      !secretHint ||
+      !decodeSecretBtn ||
       !snapSaveBtn ||
       !snapSelect ||
       !snapDeleteBtn
@@ -541,9 +651,15 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
     const modeBtns = Array.from(modeGroup.querySelectorAll<HTMLButtonElement>('[data-mode]'));
 
-    // Copy (the one result button): the kit's delegated listener, outcomes
-    // announced in #b64-copy-status.
-    wireCopyButtons(root, { status: copyStatus });
+    // The keys of the Secret on screen. Their values stay out of the HTML: a
+    // row's Copy and Show buttons carry only its number.
+    let rows: SecretRow[] = [];
+
+    // Copy: the kit's delegated listener, outcomes announced in #b64-copy-status.
+    wireCopyButtons(root, {
+      status: copyStatus,
+      payload: (btn) => (btn.dataset.row ? (rows[Number(btn.dataset.row)]?.copy ?? '') : (btn.dataset.copy ?? '')),
+    });
 
     function setCopyPayload(text: string): void {
       copyBtn!.dataset.copy = text;
@@ -608,8 +724,76 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       setCopyPayload(out);
     }
 
-    function evaluate(): void {
+    /** A Secret cannot be saved as a snapshot; in Encode mode, offer to decode it. */
+    function syncSecret(): void {
+      const secret = mustNotStore(mode, input!.value);
+      snapSaveBtn!.disabled = secret;
+      noSave!.hidden = !secret;
+      secretHint!.hidden = !secret || mode === 'decode';
+    }
+
+    function setShown(btn: HTMLElement, show: boolean): void {
+      const row = rows[Number(btn.dataset.row)];
+      const value = outputBox!.querySelector(`[data-value="${btn.dataset.row}"]`);
+      if (!row || !value) return;
+      value.textContent = show ? (row.show ?? row.copy ?? '') : '••••••••';
+      btn.textContent = show ? 'Hide' : 'Show';
+      btn.setAttribute('aria-label', `${btn.textContent} value of ${row.key}`);
+    }
+    function showAll(show: boolean): void {
+      outputBox!.querySelectorAll<HTMLElement>('[data-show]').forEach((btn) => setShown(btn, show));
+      const all = outputBox!.querySelector('[data-show-all]');
+      if (all) all.textContent = show ? 'Hide all values' : 'Show all values';
+    }
+
+    let turn = 0;
+    let errTimer: number | undefined;
+    let held: (() => void) | null = null;
+
+    async function evaluateSecret(value: string, live: boolean): Promise<void> {
+      const mine = ++turn;
+      let view;
+      try {
+        const mod = await import('../lib/base64-codec/secret');
+        if (mine !== turn) return;
+        view = mod.readSecrets(value);
+        if (!view) return convertNow(value);
+        if (!view.error) {
+          rows = view.secrets.flatMap((s) => s.rows);
+          input!.classList.remove('b64-input--error');
+          outputBox!.innerHTML = mod.secretHtml(view);
+          setSummary(summaryEl!, view.status, view.failed);
+          summaryEl!.classList.remove('whitespace-nowrap');
+          setCopyPayload('');
+          return;
+        }
+      } catch {
+        if (mine !== turn) return;
+      }
+      const message = view?.error ?? 'The Secret reader failed to load. Check your connection and try again.';
+      held = () => {
+        window.clearTimeout(errTimer);
+        held = null;
+        input!.classList.add('b64-input--error');
+        renderError(message);
+      };
+      // Half a manifest is not yet a wrong one: wait for a pause in the typing.
+      if (live) errTimer = window.setTimeout(held, ERROR_HOLD_MS);
+      else held();
+    }
+    input.addEventListener('blur', () => held?.());
+
+    function evaluate(live = false): void {
+      turn++;
+      held = null;
+      window.clearTimeout(errTimer);
+      syncSecret();
       const value = input!.value;
+      if (mode === 'decode' && value.includes(':')) void evaluateSecret(value, live);
+      else convertNow(value);
+    }
+
+    function convertNow(value: string): void {
       if (value.length === 0) {
         input!.classList.remove('b64-input--error');
         renderEmpty();
@@ -634,10 +818,13 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     }
 
     outputBox.addEventListener('click', (e) => {
-      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-handoff-to]');
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
       if (!btn) return;
+      if (btn.hasAttribute('data-show')) return setShown(btn, btn.textContent === 'Show');
+      if (btn.hasAttribute('data-show-all')) return showAll(btn.textContent === 'Show all values');
       const to = btn.dataset.handoffTo;
       if (!to) return;
+      if (mustNotStore(mode, input!.value)) return;
       writeHandoff(input!.value.trim());
       window.location.href = localePath(to);
     });
@@ -656,7 +843,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     let timer: number | undefined;
     function scheduleEvaluate(): void {
       window.clearTimeout(timer);
-      timer = window.setTimeout(evaluate, DEBOUNCE_MS);
+      timer = window.setTimeout(() => evaluate(true), DEBOUNCE_MS);
     }
     /** Drop the chip selection — the input is no longer one of the presets. */
     function markCustom(): void {
@@ -665,6 +852,9 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
     input.addEventListener('input', () => {
       markCustom();
+      // At once, not after the debounce: the text on screen is a new one.
+      syncSecret();
+      showAll(false);
       scheduleEvaluate();
     });
 
@@ -688,6 +878,12 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         window.clearTimeout(timer);
         evaluate();
       });
+    });
+
+    decodeSecretBtn.addEventListener('click', () => {
+      const decode = modeBtns.find((b) => b.dataset.mode === 'decode');
+      decode?.click();
+      decode?.focus(); // the pressed button is hidden now
     });
 
     urlSafeBox.addEventListener('change', () => {
@@ -715,8 +911,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       input.value = '';
       setActiveChip(null);
       window.clearTimeout(timer);
-      input.classList.remove('b64-input--error');
-      renderEmpty();
+      evaluate();
       input.focus();
     });
 
@@ -728,7 +923,8 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       saveBtn: snapSaveBtn,
       snapshotSelect: snapSelect,
       deleteBtn: snapDeleteBtn,
-      getValue: () => input!.value,
+      // '' stores nothing. Asked here too, because wire.ts enables the button again.
+      getValue: () => (mustNotStore(mode, input!.value) ? '' : input!.value),
       setValue: (value) => {
         input!.value = value;
         markCustom();

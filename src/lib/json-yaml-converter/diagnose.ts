@@ -21,6 +21,7 @@
  * comment on a line that also contains a quoted `#` may be missed. False
  * negatives are acceptable; false positives would be lies.
  */
+import { locateJsonFault } from './json-fault';
 import type { DetectedFormat, Diagnostic } from './types';
 
 /** The parser identity every diagnostic in this tool is written against. */
@@ -186,6 +187,19 @@ function sentence(text: string): string {
   return text.length === 0 ? text : text[0].toUpperCase() + text.slice(1);
 }
 
+/** PyYAML, kubectl and Docker Compose print this; people search for it. */
+const OTHER_PARSERS = '\nOther parsers say "mapping values are not allowed in this context".';
+
+/**
+ * True when those parsers stop at the same place with that sentence: the error
+ * stands on a `:` that would start a key where no key can begin.
+ */
+function isMisplacedKey(reason: string, source: string, line?: number, column?: number): boolean {
+  if (line === undefined || column === undefined) return false;
+  if (!/bad indentation of a (?:mapping|sequence) entry|end of the stream or a document/i.test(reason)) return false;
+  return /^:(\s|$)/.test((source.split('\n')[line - 1] ?? '').slice(column - 1, column + 1));
+}
+
 /**
  * Turn a js-yaml `YAMLException` into a Diagnostic with our own wording. The
  * three cases with a dedicated message are the ones users actually hit; the
@@ -199,6 +213,7 @@ export function describeYamlError(err: unknown, source = ''): Diagnostic {
   const column = typeof e.mark?.column === 'number' ? e.mark.column + 1 : undefined;
   const at =
     line !== undefined && column !== undefined ? `at line ${line}, column ${column}` : '';
+  const others = isMisplacedKey(reason, source, line, column) ? OTHER_PARSERS : '';
 
   if (/duplicated mapping key/i.test(reason)) {
     return {
@@ -278,7 +293,8 @@ export function describeYamlError(err: unknown, source = ''): Diagnostic {
         column,
         message:
           `A plain value cannot contain ": " — at line ${line}, column ${column}. ` +
-          'Wrap the value in quotes, e.g. msg: "hello: world".',
+          'Wrap the value in quotes, e.g. msg: "hello: world".' +
+          others,
       };
     }
   }
@@ -289,7 +305,7 @@ export function describeYamlError(err: unknown, source = ''): Diagnostic {
     severity: 'error',
     line,
     column,
-    message: at.length > 0 ? `${detail} — ${at}.` : `${detail}.`,
+    message: (at.length > 0 ? `${detail} — ${at}.` : `${detail}.`) + others,
   };
 }
 
@@ -302,14 +318,25 @@ function charLabel(text: string, index: number): string {
   return `"${ch}"`;
 }
 
+/** What to write instead of a word that JSON does not know. */
+function wordAdvice(word: string): string {
+  const lower = word.toLowerCase();
+  if (lower === 'true' || lower === 'false' || lower === 'null') return `Write ${lower}.`;
+  if (['none', 'nil', 'undefined'].includes(lower)) return 'Write null.';
+  if (['nan', 'infinity', 'inf'].includes(lower)) return 'JSON has no such number: write null, or a string.';
+  return 'Text needs double quotes.';
+}
+
 /**
  * Translate a `JSON.parse` failure. `position` is the only part of V8's message
  * we trust; line and column are computed here so the wording is runtime-stable.
+ * For a wrong word (`True`) V8 gives no position at all, and other browsers
+ * never do, so our own scanner finds it.
  */
 export function describeJsonError(err: unknown, source: string): Diagnostic {
   const raw = String((err as { message?: unknown } | undefined)?.message ?? '');
   const posMatch = /position (\d+)/.exec(raw);
-  let position = posMatch ? Number(posMatch[1]) : /end of JSON input/i.test(raw) ? source.length : 0;
+  let position = posMatch ? Number(posMatch[1]) : /end of JSON input/i.test(raw) ? source.length : (locateJsonFault(source)?.index ?? 0);
   if (!Number.isFinite(position) || position < 0) position = 0;
 
   const suffix =
@@ -321,6 +348,23 @@ export function describeJsonError(err: unknown, source: string): Diagnostic {
     const { line, column } = offsetToLineCol(source, at);
     return { id: 'json-parse-error', severity: 'error', line, column, message: message + suffix };
   };
+
+  // `"C:\xampp"`: V8 points behind the backslash, other browsers at nothing.
+  // Before the rest, which would blame the comma of `\,` or the quote of `\'`.
+  const fault = locateJsonFault(source);
+  if (fault && source[fault.index] === '\\') {
+    const { line, column } = offsetToLineCol(source, fault.index);
+    const next = source[fault.index + 1];
+    return build(
+      `The backslash in "\\${next}" at line ${line}, column ${column} has to ` +
+        (next === "'"
+          ? 'go. JSON does not escape a single quote.'
+          : next === 'u'
+            ? 'be doubled, unless \\u starts a character code: then four hex digits must follow.'
+            : 'be doubled. JSON text needs \\\\ for every backslash, also before b, f, n, r and t.'),
+      fault.index,
+    );
+  }
 
   // A stray comma is by far the most common JSON paste failure (a trailing
   // comma copied out of JavaScript, or a doubled one from a bad edit). Point at
@@ -368,6 +412,25 @@ export function describeJsonError(err: unknown, source: string): Diagnostic {
     return build(
       `Property names must be double-quoted at line ${line}, column ${column}. JSON has no ` +
         'bare keys.',
+      position,
+    );
+  }
+
+  const word = /^[A-Za-z_$][\w$]*/.exec(source.slice(position, position + 200));
+  // `1⏎true` is a missing comma: the word itself is right.
+  if (word && !/^(true|false|null)$/.test(word[0]) && suffix === '' && !/after JSON|property/i.test(raw)) {
+    const { line, column } = offsetToLineCol(source, position);
+    return build(
+      `"${word[0]}" is not valid JSON at line ${line}, column ${column}. ${wordAdvice(word[0])}`,
+      position,
+    );
+  }
+
+  if (/^[“”„‘’]/.test(here)) {
+    const { line, column } = offsetToLineCol(source, position);
+    return build(
+      `Curly quotes are not valid in JSON at line ${line}, column ${column}. JSON strings must ` +
+        'use straight double quotes (").',
       position,
     );
   }

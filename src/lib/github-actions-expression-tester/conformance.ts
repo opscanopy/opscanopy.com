@@ -9,7 +9,7 @@
  */
 import type { Decision, EvalContext, ExprWarning, GhaValue, SimEvent } from './types';
 
-export const GHA_SEMANTICS_VERSION = 'gha-2026.10';
+export const GHA_SEMANTICS_VERSION = 'gha-2027.01';
 
 /* ── expression vectors (bare ${{ }} bodies) ───────────────────────────────── */
 
@@ -110,6 +110,8 @@ export interface IfVector {
   truthy?: boolean;
   /** Expected value after ${{ }} substitution, for footgun vectors. */
   rendered?: string;
+  /** GitHub refuses the workflow: `error` must be set. */
+  refused?: boolean;
 }
 
 export const ifCorpus: IfVector[] = [
@@ -125,7 +127,17 @@ export const ifCorpus: IfVector[] = [
     rendered: "push == 'push'",
   },
   { id: 'ok-wrapped', input: "${{ github.event_name == 'push' }}", footgun: false },
-  { id: 'footgun-bare-literal', input: 'merge me', footgun: true, truthy: true, rendered: 'merge me' },
+  // GitHub refuses these: the file is invalid and no job starts.
+  { id: 'refused-bare-literal', input: 'merge me', footgun: false, refused: true, truthy: false, rendered: '' },
+  { id: 'refused-single-equals', input: "github.ref = 'x'", footgun: false, refused: true, truthy: false, rendered: '' },
+  {
+    id: 'refused-double-quotes',
+    input: '${{ github.ref == "refs/heads/main" }}',
+    footgun: false,
+    refused: true,
+    truthy: false,
+    rendered: '',
+  },
   { id: 'ok-bare-true', input: 'true', footgun: false },
   { id: 'ok-success', input: '${{ success() }}', footgun: false },
   // Bare expressions (no ${{ }}) are valid in an if: and must NOT be flagged.

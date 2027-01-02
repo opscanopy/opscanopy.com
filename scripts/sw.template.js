@@ -124,18 +124,28 @@ function safeCachePut(name, request, response, event) {
   return work;
 }
 
+/**
+ * The cache key of a page: its address without `?…` and `#…`. Those can hold
+ * what a visitor searched for or a tool's shared input, and the page is the
+ * same file without them.
+ */
+function pageKey(request) {
+  const url = new URL(request.url);
+  return url.origin + url.pathname;
+}
+
 async function handleNavigation(request, event) {
   // Kept, not raced away: a timeout falls back to cache, but with nothing
   // cached a slow page still beats the offline shell, so we wait for it.
   const network = fetch(request).then((response) => {
-    if (response && response.ok) safeCachePut(PAGES_CACHE, request, response.clone(), event);
+    if (response && response.ok) safeCachePut(PAGES_CACHE, pageKey(request), response.clone(), event);
     return response; // a real 4xx/5xx from the network — show it, don't mask it
   });
   network.catch(() => {}); // observed below; silence the unhandled-rejection path
   try {
     return await Promise.race([network, timeoutAfter(NAV_TIMEOUT_MS)]);
   } catch {
-    const cached = await cacheLookup(request);
+    const cached = await cacheLookup(pageKey(request));
     if (cached) return cached;
     try {
       const late = await network;

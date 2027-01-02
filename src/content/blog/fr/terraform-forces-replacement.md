@@ -84,7 +84,7 @@ La commande liste chaque destruction ou remplacement. Sur un plan comportant tro
 {"address":"aws_instance.app","actions":["delete","create"],"reason":"replace_by_triggers","paths":null}
 ```
 
-`replace_paths` est omis lorsqu'aucun attribut n'a causé le remplacement. Un `null` à cet endroit, accompagné de `replace_by_triggers` ou `replace_because_tainted`, signifie qu'il faut regarder les règles de cycle de vie ou le state, pas le diff. HashiCorp présente ces raisons comme des indications d'affichage susceptibles d'évoluer : considérez donc une raison inconnue comme non spécifiée. Vous pouvez essayer le filtre sur votre propre plan dans le [jq playground](/fr/jq-playground/).
+`replace_paths` est omis lorsqu'aucun attribut n'a causé le remplacement. Un `null` à cet endroit, accompagné de `replace_by_triggers` ou `replace_because_tainted`, signifie qu'il faut regarder les règles de cycle de vie ou le state, pas le diff. HashiCorp présente ces raisons comme des indications d'affichage susceptibles d'évoluer : considérez donc une raison inconnue comme non spécifiée. Vous pouvez essayer le filtre sur votre propre plan dans le [jq playground](/fr/jq-playground/). S'il s'arrête avec [`Cannot index array with string`](/fr/blog/jq-cannot-index-array-with-string/), le filtre a sauté un tableau.
 
 Si vous préférez ne pas écrire de jq en plein incident, collez le plan dans le [Terraform Plan Summarizer](/fr/terraform-plan-summarizer/). Sur son exemple complet **RDS replace** (le plan ci-dessus, plus une mise à jour sur place d'un parameter group), il affiche `plan text · 2 actions · 1 high risk · counts reconcile`, et son rapport Markdown indique :
 

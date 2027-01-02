@@ -1,7 +1,7 @@
 /**
  * J9 — Nothing a visitor pastes leaves the browser (GitHub Actions validator).
  *
- * The address of this page holds the whole workflow (`#gha=<base64url>`), so one
+ * The address of a shared link holds the whole workflow (`#gha=<base64url>`), so one
  * line such as `gtag('event', x, { page_location: location.href })` in OUR code
  * would send it to Google. No unit test can see that. This journey opens a
  * shared link whose workflow carries a marker word, types, runs, copies the
@@ -58,10 +58,11 @@ jobs:
 const SHARED_LINK = `${toolPath(SLUG)}#gha=${Buffer.from(WORKFLOW).toString('base64url')}`;
 
 /**
- * The ONE request allowed while the visitor runs the tool. Enter and Ctrl+Enter
- * change the address, and Chrome then fetches the tab icon again by itself. It
- * comes from our own address and carries no input. Named exactly, not as a
- * group such as "images" or "our own files".
+ * The ONE request allowed after the page is ready, and only once. The first
+ * change of the text removes the old link from the address, and Chrome then
+ * fetches the tab icon again by itself. It comes from our own address and
+ * carries no input. Named exactly, not as a group such as "images" or "our own
+ * files". A run does not change the address, so it may ask for nothing at all.
  */
 const TAB_ICON = 'GET /favicon.ico';
 
@@ -233,24 +234,35 @@ async function visit(
   await page.waitForTimeout(1500);
   const afterTyping = recorder.count;
 
-  // 2. Enter, then Ctrl+Enter: both run the check and write the address.
-  const opened = await readHash();
+  // 2. Enter, then Ctrl+Enter: both run the check, which draws the panel anew,
+  //    so the marked row goes. Neither writes the address, and the part of the
+  //    link is gone since the text changed.
+  expect(await readHash(), 'the old link no longer fits the text').toBe('');
+  const marked = page.locator('[data-before-run]');
+  const markRow = () => rows.first().evaluate((row) => row.setAttribute('data-before-run', ''));
+  await markRow();
   await page.keyboard.press('Enter');
-  await expect.poll(readHash).not.toBe(opened);
-  const entered = await readHash();
+  await expect(marked).toHaveCount(0);
   await page.keyboard.type(`# ${MARKER}`, { delay: 40 });
+  await page.waitForTimeout(1000);
+  await markRow();
   await page.keyboard.press('ControlOrMeta+Enter');
-  await expect.poll(readHash).not.toBe(entered);
+  await expect(marked).toHaveCount(0);
+  expect(await readHash(), 'a run must leave the address empty').toBe('');
 
   // 3. Copy link. The clipboard, unlike every request, holds the workflow.
   await page.locator(SEL.copyLink).click();
   await expect(page.locator(SEL.copyStatus)).toContainText(/copied/i);
-  expect(findLeaks(await page.evaluate(() => navigator.clipboard.readText()))).not.toEqual([]);
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(findLeaks(copied)).not.toEqual([]);
   await recorder.settle(page);
   const afterRunning = recorder.count;
   const onTool = await readDataLayer(page);
 
-  // 4. Go to another page, from an address that holds the workflow.
+  // 4. Go to another page, from an address that holds the workflow: the copied
+  //    link, opened in this tab.
+  await page.goto(copied);
+  expect(findLeaks(await readHash())).not.toEqual([]);
   await page.locator('a[href="/tools/"]:visible').first().click();
   await page.waitForURL('**/tools/');
   await expect(page.locator('h1')).toBeVisible();
@@ -308,12 +320,14 @@ test.describe('J9 privacy', () => {
         [],
       );
 
+      const typing = run.whileTyping.map((r) => r.label);
       expect(
-        run.whileTyping.map((r) => r.label),
+        typing.filter((label) => label !== TAB_ICON),
         'the validator must send nothing while somebody types',
       ).toEqual([]);
+      expect(typing.length, 'the tab icon, at most once').toBeLessThanOrEqual(1);
       expect(
-        run.whileRunning.map((r) => r.label).filter((label) => label !== TAB_ICON),
+        run.whileRunning.map((r) => r.label),
         'the validator must send nothing when it runs',
       ).toEqual([]);
 

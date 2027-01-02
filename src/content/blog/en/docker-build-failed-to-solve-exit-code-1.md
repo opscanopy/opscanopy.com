@@ -2,6 +2,7 @@
 title: "failed to solve: did not complete successfully: exit code 1"
 description: "BuildKit tells you which line failed but not why. How to read the error, get the real output back, and fix the four structural causes behind most of them."
 pubDate: 2026-08-29
+updatedDate: 2027-01-02
 tags: ["docker","buildkit","ci","dockerfile"]
 relatedTool:
   name: "Dockerfile Linter"
@@ -14,17 +15,19 @@ Your build stops with a wall of text ending in this:
 
 ```
 ------
- > [4/8] RUN apt-get install -y curl:
+ > [4/8] RUN npm run build:
 ------
 Dockerfile:12
 --------------------
   10 |     WORKDIR /app
   11 |     COPY . .
-  12 | >>> RUN apt-get install -y curl
+  12 | >>> RUN npm run build
   13 |     
 --------------------
-ERROR: failed to solve: process "/bin/sh -c apt-get install -y curl" did not complete successfully: exit code: 1
+ERROR: failed to solve: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1
 ```
+
+Recent Docker versions put `failed to build:` in front of `failed to solve:`. The rest is the same.
 
 The first thing to understand is that **this error is not the problem**. It is BuildKit reporting that a command you asked it to run exited non-zero. The actual cause is in that command's output, which BuildKit has usually just truncated away.
 
@@ -43,9 +46,9 @@ That last one is worth reading carefully, because some exit codes are diagnostic
 | Exit code | Usually means |
 |---|---|
 | `1` | Generic failure — the command itself will say why |
-| `100` | `apt-get` could not install (unresolved package, stale index) |
-| `126` | Found the file but could not execute it — permissions, or CRLF line endings |
-| `127` | Command not found — not installed, or not on `PATH` yet |
+| `100` | [`apt-get` failed](https://manpages.debian.org/testing/apt/apt-get.8.en.html), usually because it could not install (unresolved package, stale index) |
+| `126` | Found the file but could not execute it — permissions, or a directory |
+| `127` | Command not found — not installed, not on `PATH` yet, or a script with CRLF line endings |
 | `137` | Killed by SIGKILL — almost always the builder running out of memory |
 
 `127` and `137` in particular save you a lot of time. `127` means you are calling something that does not exist in that layer. `137` means nothing is wrong with your command at all — the build ran out of RAM, and you should raise the memory available to the builder rather than edit the Dockerfile.
@@ -70,11 +73,11 @@ Nine times out of ten the answer is now sitting in `build.log`, several lines ab
 
 ## Debug the layer interactively
 
-When the output still isn't enough, get a shell in the last layer that *did* build. Every successful step leaves an image behind:
+When the output still isn't enough, get a shell in the last layer that *did* build. BuildKit keeps no image for each step, so build up to the line before the failure. Comment out the failing line and everything below it, then:
 
 ```bash
-# grab the image id of the last good step from --progress=plain output
-docker run --rm -it <last-good-image-id> sh
+docker build -t debug .
+docker run --rm -it debug sh
 ```
 
 Then run the failing command by hand. This resolves most "but it works on my machine" cases immediately, because you are now standing inside the exact filesystem the command was given — not your shell, with your `PATH`, your installed packages and your environment variables.
@@ -113,7 +116,7 @@ RUN ["apt-get", "install", "-y", "curl && echo done"]   # && is a literal argume
 
 There is no shell here to interpret `&&`, `|`, `>`, `$VAR` or `*`. If you need any of those, use shell form (`RUN apt-get install -y curl && echo done`).
 
-The same trap bites `CMD` and `ENTRYPOINT` in exec form, and on Alpine there is a second layer to it: the default shell is `/bin/sh`, not bash. A script using `[[`, arrays or `source` will fail with exit code 2 or 127 even though it is a perfectly good bash script.
+The same trap bites `CMD` and `ENTRYPOINT` in exec form, and on Alpine there is a second layer to it: the default shell is `/bin/sh`, not bash. A script using arrays, `${name^^}`, `declare` or other bash-only syntax will fail with exit code 2 or 127 even though it is a perfectly good bash script.
 
 ### 3. `COPY` did not copy what you think
 
@@ -130,7 +133,7 @@ Check what actually landed:
 RUN ls -la ./scripts    # temporary, but it settles the question in one build
 ```
 
-On Windows there is a third: a script committed with CRLF line endings fails with `exec format error` or a confusing `not found`, because the kernel reads the shebang as `/bin/sh\r`.
+On Windows there is a third: a script committed with CRLF line endings fails with a confusing `not found`, because the kernel looks for an [interpreter](https://man7.org/linux/man-pages/man2/execve.2.html) called `/bin/sh\r`.
 
 ### 4. Architecture mismatch
 
@@ -146,7 +149,7 @@ Make the platform explicit rather than relying on the daemon's default, especial
 
 Causes 1–3 are all visible in the Dockerfile itself, without running anything. That is what a linter is for, and it is worth being precise about the division of labour:
 
-A linter **cannot** tell you why *your specific* `apt-get install` returned 1 — that depends on the package index at that moment. What it can do is flag the structural patterns that make this error likely and recurrent: the split `apt-get update` / `install` cache trap, broken JSON exec forms, `COPY` ordering that busts the cache on every build, and secrets baked into image history.
+A linter **cannot** tell you why *your specific* `npm run build` returned 1 — that depends on your code. What it can do is flag the structural patterns that make this error likely and recurrent: the split `apt-get update` / `install` cache trap, broken JSON exec forms, `COPY` ordering that busts the cache on every build, and secrets baked into image history.
 
 The [Dockerfile Linter](/dockerfile-linter/) runs seventeen such rules over a real parse of the file and returns line-numbered findings with a fix for each, plus an explicit list of what it deliberately does not flag. Paste the Dockerfile, fix what it names, and the recurring instances of this error stop happening. The one-off ones you still debug with `--progress=plain`.
 
@@ -157,4 +160,4 @@ The [Dockerfile Linter](/dockerfile-linter/) runs seventeen such rules over a re
 3. Still stuck? Shell into the last good layer and run the command by hand.
 4. Then lint the Dockerfile, so the structural version of this failure does not come back next month.
 
-The message itself is generic by design: BuildKit does not know anything about `apt-get`, only that a process it started returned 1. Once you stop reading `failed to solve` as the error and start treating it as a pointer to a line number and an exit code, it becomes one of the easier Docker failures to work through.
+The message itself is generic by design: BuildKit does not know anything about `npm`, only that a process it started returned 1. Once you stop reading `failed to solve` as the error and start treating it as a pointer to a line number and an exit code, it becomes one of the easier Docker failures to work through.

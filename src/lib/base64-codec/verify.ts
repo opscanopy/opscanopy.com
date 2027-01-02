@@ -96,7 +96,8 @@ export function compareOutputs(claimedRaw: string, actual: string, isBase64Outpu
     }
   }
 
-  const idx = firstDivergenceIndex(wsStrippedClaimed, actual);
+  // Decoded text keeps its spaces, so the place is counted in the text as it is.
+  const idx = firstDivergenceIndex(isBase64Output ? wsStrippedClaimed : claimed, actual);
   return {
     field,
     label,

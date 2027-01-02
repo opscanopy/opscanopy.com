@@ -12,6 +12,9 @@ export const es: Messages = {
   'runner.title': 'El job «{job}» pide el runner «{label}», que parece un error al escribir «{near}».',
   'runner.detail': 'GitHub no tiene ningún runner alojado con este nombre. Si no tienes un runner autoalojado o personalizado que se llame exactamente así, el job se queda en la cola y nunca empieza.',
   'runner.fix': 'Escribe `{near}`. Si el nombre que aparece en tu archivo es el de tu propio runner, ignora esta advertencia.',
+  'runnerEnd.title': 'El job «{job}» usa el runner «{label}». La fecha de fin que indica GitHub es {date}.',
+  'runnerEnd.detail': 'A partir de ese día, GitHub no inicia ningún job con este nombre de runner, e incluso antes los cortes de prueba programados pueden hacer fallar jobs. Un runner autoalojado con el mismo nombre sigue funcionando.',
+  'runnerEnd.fix': 'Usa `{next}` y ejecuta el workflow una vez para ver que sigue terminando bien. Anuncio de GitHub: {page}',
   'actionRef.title': 'El paso {step} del job «{job}» usa «{action}» sin versión.',
   'actionRef.detail': 'Una acción de otro repositorio necesita una versión después del signo @. Sin ella, GitHub rechaza el archivo del workflow y no ejecuta nada de él.',
   'actionRef.fix': 'Escribe `{action}@<full-commit-SHA>`. Una etiqueta de versión también funciona, pero su propietario puede moverla a otro código.',
@@ -40,7 +43,7 @@ export const es: Messages = {
   'list.more': 'Otros hallazgos que no se muestran: {count}',
   'verdict.cleanTitle': 'No se encontraron problemas.',
   'verdict.checkedLabel': 'Comprobado:',
-  'verdict.checked': 'sintaxis YAML; nombres de los triggers; claves del workflow, de los jobs y de los pasos; nombres de runners de GitHub mal escritos en runs-on; acciones sin versión; nombres de contextos, pasos y variables de matriz en las expresiones; zonas horarias de las programaciones; errores de seguridad comunes.',
+  'verdict.checked': 'sintaxis YAML; nombres de los triggers; claves del workflow, de los jobs y de los pasos; nombres de runners de GitHub mal escritos o descontinuados en runs-on; acciones sin versión; nombres de contextos, pasos y variables de matriz en las expresiones; zonas horarias de las programaciones; errores de seguridad comunes.',
   'verdict.notCheckedLabel': 'No comprobado:',
   'verdict.notChecked': 'el código de shell en los pasos run; las entradas de las acciones; la sintaxis de las expresiones y los nombres de las funciones; si una clave o un contexto está permitido en el lugar donde aparece; los ids de pasos en wait y cancel; las claves de fusión de YAML (<<); si existen las acciones, los secretos y las variables; si el workflow termina bien cuando se ejecuta.',
 };

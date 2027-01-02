@@ -37,7 +37,7 @@ describe('the five languages', () => {
   });
 
   it.each(languages)('%s has backticks in the fix texts only', (_lang, messages) => {
-    // render.ts turns them into <code> there; a title or detail would show the marks.
+    // render.ts draws them as <code> everywhere; the style of these texts is “…” outside a fix.
     const wrong = keys.filter((k) => messages[k].includes('`') && !/\.fix[A-Z]?\w*$/.test(k));
     expect(wrong).toEqual([]);
   });

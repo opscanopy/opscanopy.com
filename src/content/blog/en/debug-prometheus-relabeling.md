@@ -2,7 +2,7 @@
 title: "Why Did Prometheus Drop My Target? Debugging relabel_configs"
 description: "A target vanished or a label disappeared after relabeling. Debug Prometheus relabel_configs vs metric_relabel_configs, regex anchoring and keep/drop logic."
 pubDate: 2026-06-16
-updatedDate: 2026-10-04
+updatedDate: 2027-01-02
 tags: ["prometheus","observability","relabeling"]
 relatedTool:
   name: "Prometheus Relabel Tester"
@@ -18,7 +18,7 @@ You added a new exporter, reloaded Prometheus, opened `/targets`, and it isn't t
 
 There are two distinct failures and it helps to name them before you start digging.
 
-The first is the **dropped target**: it never appears under `/targets` at all, not even in a "down" state. Service discovery found it, but a `keep` or `drop` rule removed it before the scrape ran. Prometheus does not log this — from its point of view, nothing went wrong.
+The first is the **dropped target**: it never appears under `/targets` at all, not even in a "down" state. Service discovery found it, but a `keep` or `drop` rule removed it before the scrape ran. Prometheus does not log this — from its point of view, nothing went wrong. You can still ask the API for it, as shown below.
 
 The second is the **disappearing label**: the target scrapes fine, but a label you expected is gone, or got overwritten with something unexpected. You see this in `/targets` (hover the labels) or by querying the series and noticing the dimension you wanted to group by isn't there.
 
@@ -127,7 +127,7 @@ You need a regex that accounts for the `;`, e.g. `api;.*`. A missing source labe
   target_label: __address__
 ```
 
-This is the most insidious one, because an empty `instance` or `__address__` doesn't throw — it just produces a target that can't be scraped or that collides with another.
+This is the most insidious one, because an empty `instance` doesn't throw: the target just collides with another. An empty `__address__` is different: Prometheus [logs "Creating target failed"](https://github.com/prometheus/prometheus/blob/v3.17.0/scrape/scrape.go#L459) and scrapes nothing.
 
 ## A debugging workflow
 
@@ -135,7 +135,7 @@ When a target is missing, work top-down. The whole point is to recover the *exac
 
 ### 1. Dump the target labels, including __meta_
 
-Prometheus exposes the pre-relabel discovery labels — the `__meta_*` labels — but only for targets that survived relabeling, so a fully dropped target won't appear. The trick is to reload with the relabel rules temporarily removed (or pared down to a single permissive `keep`), then read the raw discovery labels:
+Prometheus [keeps the labels from before relabeling](https://prometheus.io/docs/prometheus/latest/querying/api/#targets), the `__meta_*` set, for active **and** dropped targets. You do not have to change the rules:
 
 ```bash
 # Show discovered labels for the job, including the __meta_* set the
@@ -146,12 +146,14 @@ curl -s 'localhost:9090/api/v1/targets?state=active' \
         | .discoveredLabels'
 ```
 
-`discoveredLabels` is the input to your `relabel_configs`. `labels` is the output. If a target is dropped entirely, you can also read the service discovery state directly:
+`discoveredLabels` is the input to your `relabel_configs`. `labels` is the output. For a target that was dropped entirely, ask for the dropped ones:
 
 ```bash
-curl -s localhost:9090/api/v1/targets/metadata >/dev/null  # sanity check API is up
-curl -s 'localhost:9090/service-discovery' # the SD page shows pre-relabel labels
+curl -s 'localhost:9090/api/v1/targets?state=dropped' \
+  | jq '.data.droppedTargets[].discoveredLabels'
 ```
+
+The same list is on the **Service Discovery** page of the web UI. If you have set `keep_dropped_targets`, both show dropped targets only up to that limit.
 
 ### 2. Test the rules against those labels
 

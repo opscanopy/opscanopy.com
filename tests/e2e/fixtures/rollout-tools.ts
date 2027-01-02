@@ -18,6 +18,7 @@ export const ROLLOUT_FIXTURES: ToolFixture[] = [
     slug: 'json-yaml-converter',
     family: 'cm',
     hashKey: '#s=',
+    writesAddress: false,
     seededResultString: '"replicas": 3',
     // Single-line on purpose: J2 types this with pressSequentially, and a
     // multi-line burst into CodeMirror also fights auto-indent.
@@ -35,6 +36,7 @@ export const ROLLOUT_FIXTURES: ToolFixture[] = [
     slug: 'url-encoder-decoder',
     family: 'textarea',
     hashKey: '#in=',
+    writesAddress: false,
     seededResultString: '#alerts',
     invalidInput: 'https://x.test/?a=%ZZ',
     calmErrorString:
@@ -47,6 +49,7 @@ export const ROLLOUT_FIXTURES: ToolFixture[] = [
     slug: 'data-size-converter',
     family: 'textarea',
     hashKey: '#q=',
+    writesAddress: true,
     // The exact byte count of the boot-seeded first chip (1.5 GiB), grouped the
     // way the engine groups it — space separators above four integer digits.
     seededResultString: '1 610 612 736',
@@ -70,6 +73,7 @@ export const ROLLOUT_FIXTURES: ToolFixture[] = [
     slug: 'dockerfile-linter',
     family: 'cm',
     hashKey: '#df=',
+    writesAddress: false,
     seededResultString: 'apt-get update runs without an install in the same RUN.',
     invalidInput: 'FORM ubuntu:22.04',
     calmErrorString: 'Unknown instruction “FORM” on line 1 — did you mean FROM?',
@@ -82,7 +86,7 @@ export const ROLLOUT_FIXTURES: ToolFixture[] = [
   },
   {
     // Tool 4 — jq Playground, the only `cm-wasm` fixture: the family is what
-    // makes `waitForEngineReady` sit on the "Loading jq" placeholder until the
+    // makes `waitForEngineReady` wait for the version badge, i.e. until the
     // ~324 KB WebAssembly binary has been fetched and instantiated.
     //
     // The island has TWO CodeMirror editors. `inputSelector` points at the
@@ -98,12 +102,14 @@ export const ROLLOUT_FIXTURES: ToolFixture[] = [
     slug: 'jq-playground',
     family: 'cm-wasm',
     hashKey: '#q=',
+    writesAddress: false,
     seededResultString: 'web-7d9f8c-2xk4t',
     invalidInput: '.foo(',
     calmErrorString: "syntax error, unexpected '(', expecting end of file",
     xssPayload: '"<img src=x onerror=alert(1)>"',
     inputSelector: '#jq-program .cm-content',
     resultsSelector: '#jq-results',
+    errorSelector: '#jq-error',
   },
   {
     // Tool 5 — Certificate Decoder & Chain Checker.
@@ -142,6 +148,7 @@ export const ROLLOUT_FIXTURES: ToolFixture[] = [
     slug: 'certificate-decoder',
     family: 'textarea',
     hashKey: null,
+    writesAddress: false,
     seededResultString: 'Example Labs Intermediate R3',
     invalidInput: '-----BEGIN CERTIFICATE-----',
     calmErrorString:
@@ -179,6 +186,7 @@ export const ROLLOUT_FIXTURES: ToolFixture[] = [
     slug: 'grafana-dashboard-validator',
     family: 'cm',
     hashKey: null,
+    writesAddress: false,
     seededResultString: 'Panel id 1 is already used by "Requests" (panels[0]).',
     invalidInput: '"panels"',
     calmErrorString:
@@ -218,6 +226,7 @@ export const ROLLOUT_FIXTURES: ToolFixture[] = [
     slug: 'kubernetes-label-selector-tester',
     family: 'cm',
     hashKey: '#s=',
+    writesAddress: false,
     seededResultString: 'label tier="frontnd" ≠ "frontend"',
     invalidInput: 'app=web',
     calmErrorString:
@@ -246,6 +255,7 @@ export const ROLLOUT_FIXTURES: ToolFixture[] = [
     slug: 'systemd-unit-validator',
     family: 'cm',
     hashKey: '#unit=',
+    writesAddress: false,
     seededResultString: 'belongs in [Install], not [Unit]',
     invalidInput: '[Unit',
     calmErrorString:
@@ -284,6 +294,7 @@ export const ROLLOUT_FIXTURES: ToolFixture[] = [
     slug: 'terraform-plan-summarizer',
     family: 'textarea',
     hashKey: null,
+    writesAddress: false,
     seededResultString: 'aws_ecs_task_definition.web',
     invalidInput: '{"format_version":"1.0","values":{}}',
     calmErrorString:

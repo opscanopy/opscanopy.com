@@ -54,11 +54,11 @@ export { RULES, RULE_SEVERITY } from './rules';
 export {
   buildContext,
   isBuiltInVariable,
-  locateJsonFault,
   looksLikeProvisioningYaml,
   parseDashboardText,
   stripJsonExtras,
 } from './parse';
+export { locateJsonFault } from '../json-yaml-converter/json-fault';
 export type {
   DashboardContext,
   DashboardExample,

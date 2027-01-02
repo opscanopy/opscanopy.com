@@ -2,6 +2,7 @@
 title: "Alertmanager matchers, grouping and route inheritance"
 description: "Alertmanager route config reference: the matchers, match and match_re forms, anchored regexes, the four grouping fields, and what a child route inherits."
 pubDate: 2026-06-17
+updatedDate: 2027-01-02
 tags: ["alertmanager","observability","alerting"]
 relatedTool:
   name: "Alertmanager Route Tester"
@@ -39,7 +40,7 @@ route:
         team: backend
 ```
 
-The root route is special: it is entered for **every** alert, regardless of its own matchers. It is the catch-all. Its `receiver` is the default an alert lands on when nothing more specific matches, and its grouping fields are the baseline that everything below inherits. Inside the root sits a `routes:` list — its children. Each child can have its own `routes:`, and so on down. An alert descends from the root through whichever children match, and the receiver it ends up on is the one at the node where the descent stops.
+The root route is special: it is entered for **every** alert and [may not have matchers of its own](https://prometheus.io/docs/alerting/latest/configuration/#route). It is the catch-all. Its `receiver` is the default an alert lands on when nothing more specific matches, and its grouping fields are the baseline that everything below inherits. Inside the root sits a `routes:` list — its children. Each child can have its own `routes:`, and so on down. An alert descends from the root through whichever children match, and the receiver it ends up on is the one at the node where the descent stops.
 
 So when you read an `alertmanager.yml`, do not scan the route list looking for the rule that matches. Start at the root and walk down. The Alertmanager route tree is a decision tree you trace top-to-bottom, depth-first.
 
@@ -66,7 +67,7 @@ routes:
       env: 'prod-.*'
 ```
 
-The modern `matchers:` form carries its operator inline. There are four: `=` (equals), `!=` (not equals), `=~` (regex match), and `!~` (regex no-match). Values may be quoted or bare. The two older forms are sugar over the same engine — `match:` is a set of `=` matchers, and `match_re:` is a set of `=~` matchers.
+The modern `matchers:` form carries its operator inline. There are four: `=` (equals), `!=` (not equals), `=~` (regex match), and `!~` (regex no-match). Values may be quoted or bare. The two older forms are sugar over the same engine — `match:` is a set of `=` matchers, and `match_re:` is a set of `=~` matchers. Alertmanager [marks both as deprecated](https://prometheus.io/docs/alerting/latest/configuration/#route), so write new routes with `matchers:`.
 
 Two details trip people up constantly:
 

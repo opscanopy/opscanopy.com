@@ -75,3 +75,25 @@ describe('errorHtml / static states', () => {
     expect(LOADING_HTML).toContain('Explaining…');
   });
 });
+
+describe('P21: code marks instead of raw backticks', () => {
+  it('P21: names in the prose and in the list become <code>', () => {
+    for (const ex of examples) {
+      const html = resultHtml(explain(ex.query));
+      expect(html, ex.query).not.toContain('`');
+      expect(html, ex.query).toContain('</code> metric');
+    }
+  });
+
+  it('P21: text is escaped before the marks are made', () => {
+    const html = resultHtml({
+      explanation: 'the `<img src=x onerror=alert(1)>` metric',
+      breakdown: [{ token: '`t`', meaning: 'label `"a"<b>`' }],
+    });
+    expect(html).toContain('<code>&lt;img src=x onerror=alert(1)&gt;</code>');
+    expect(html).toContain('<code>&quot;a&quot;&lt;b&gt;</code>');
+    expect(html).not.toMatch(/<img|<b>/);
+    // The token is the reader's own text and already stands in a code mark.
+    expect(html).toContain('<code class="pq-part__token">`t`</code>');
+  });
+});

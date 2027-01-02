@@ -2,6 +2,7 @@
 title: "Wann du Docker Compose statt docker run verwenden solltest"
 description: "Wofür du dich entscheidest und was sich beim Wechsel wirklich ändert: Standardnetzwerk, Restart-Policy, Detached-Modus — und der Weg zurück zur Run-Zeile."
 pubDate: 2026-06-10
+updatedDate: 2027-01-02
 tags: ["docker","docker-compose","containers"]
 lang: de
 translationOf: "docker-run-vs-compose"
@@ -46,19 +47,22 @@ services:
       - POSTGRES_PASSWORD=secret
       - POSTGRES_DB=app
     restart: unless-stopped
+
+volumes:
+  pgdata:
 ```
 
 ![Ein Container in zwei Formaten dargestellt — links ein einzelner docker-run-Befehl, rechts ein docker-compose.yml-Service-Baum — mit bidirektionalen Konvertierungspfeilen](/blog/docker-run-vs-compose-diagram.svg)
 
-Gleiches Image, gleiche Ports, gleiches benanntes Volume, gleiche Restart-Policy. Der Unterschied liegt nicht darin, was läuft — sondern darin, ob die Definition in deiner Shell-History lebt oder in einer Datei, die du committen, reviewen und mit einem einzigen Befehl erneut ausführen kannst. Beachte die Anführungszeichen um `"5432:5432"`: Andernfalls würde YAML ein bloßes `5432:5432` als sexagesimale (Basis-60-)Zahl interpretieren — einer der kleinen Fehler, die man sich bei der Konvertierung von Hand allzu gern einhandelt.
+Gleiches Image, gleiche Ports, gleiches benanntes Volume, gleiche Restart-Policy. Der Unterschied liegt nicht darin, was läuft — sondern darin, ob die Definition in deiner Shell-History lebt oder in einer Datei, die du committen, reviewen und mit einem einzigen Befehl erneut ausführen kannst. Beachte die Anführungszeichen um `"5432:5432"`: Ältere YAML-Reader machen aus einem Paar kleiner Zahlen wie `22:22` eine Zahl zur Basis 60, deshalb ist es eine sichere Gewohnheit, jeden Port zu quoten.
 
 ## Wofür docker run gut ist
 
-`docker run` punktet bei allem Wegwerfbaren. Du willst einen einmaligen psql-Client, ein schnelles Redis zum Herumprobieren, ein Basis-Image zum Hineinspringen fürs Debugging — dafür willst du keine YAML-Datei schreiben.
+`docker run` punktet bei allem Wegwerfbaren. Du willst einen einmaligen psql-Client, ein `redis-cli` für dreißig Sekunden, ein Basis-Image zum Hineinspringen fürs Debugging — dafür willst du keine YAML-Datei schreiben.
 
 ```bash
-# ein frisches redis für dreißig Sekunden ausprobieren
-docker run --rm -it redis:7-alpine redis-cli
+# mit einem redis auf diesem Rechner sprechen, ohne den Client zu installieren (Docker Desktop)
+docker run --rm -it redis:7-alpine redis-cli -h host.docker.internal
 
 # innerhalb eines Images debuggen, ohne etwas zu hinterlassen
 docker run --rm -it -v "$PWD":/work -w /work ubuntu:24.04 bash
@@ -81,7 +85,7 @@ Eine Compose-Datei verwandelt eine Wand aus Flags in ein reviewbares Dokument un
 
 ```bash
 docker compose up -d     # alles starten, detached
-docker compose down      # alles stoppen und entfernen
+docker compose down      # Container und Netzwerke stoppen und entfernen
 docker compose logs -f   # jeden Service mitverfolgen
 ```
 
@@ -94,12 +98,13 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - DATABASE_URL=postgres://db:5432/app
+      - DATABASE_URL=postgres://postgres:change-me@db:5432/app
     depends_on:
       - db
   db:
     image: postgres:16
     environment:
+      - POSTGRES_PASSWORD=change-me   # ohne Passwort startet das Image nicht
       - POSTGRES_DB=app
 ```
 
@@ -128,7 +133,7 @@ services:
     labels:
       - app=web
     healthcheck:
-      test: "CMD-SHELL redis-cli ping"
+      test: ["CMD-SHELL", "redis-cli ping"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -150,7 +155,7 @@ Der Healthcheck-Block expandiert zurück in die einzelnen `--health-*`-Flags; au
 
 Wenn die Entscheidung zur Migration gefallen ist, ist die Übersetzung selbst mechanisch: Jedes `docker run`-Flag hat entweder einen `docker-compose.yml`-Schlüssel oder keinen — und wird dann mit einer Warnung verworfen. Die vollständige Zuordnung — `-p` zu `ports`, `-v` zu `volumes`, `--network host` zu `network_mode`, die `--health-*`-Flags zu einem `healthcheck`-Block und der Rest — steht mitsamt durchgespieltem Beispiel in **[Wie man einen docker-run-Befehl in eine docker-compose.yml umwandelt](/de/blog/convert-docker-run-to-compose/)**. Lies jenen Beitrag, wenn du einen konkreten Befehl vor dir hast; lies diesen, wenn du entscheidest, ob du ihn überhaupt umstellen sollst.
 
-Ein Vorbehalt auf Migrationsebene, den die Zuordnungstabelle nicht ausdrücken kann: Ein Konverter sollte keinen Top-Level-Abschnitt `networks:` erfinden, um den du nicht gebeten hast. `--network backend` taucht unter dem Service auf, genau so benannt. Wenn `backend` ein Netzwerk ist, das du mit `docker network create` angelegt hast, musst du es selbst auf oberster Ebene als `external` deklarieren — das Tool rät nicht an Infrastruktur herum, die du nicht aufgeschrieben hast. Diese Zurückhaltung ist der springende Punkt; ein Konverter, der Struktur halluziniert, ist schlimmer als einer, der nur das konvertiert, was du ihm gegeben hast.
+Eines kann die Tabelle nicht zeigen: Ein benanntes Netzwerk oder Volume braucht zusätzlich einen Top-Level-Eintrag, sonst lehnt Compose die Datei ab. Der Konverter ergänzt ihn. Gibt es `backend` schon, weil du `docker network create` ausgeführt hast, ändere diesen Eintrag zu [`external: true`](https://docs.docker.com/reference/compose-file/networks/#external), sonst legt Compose ein zweites Netzwerk an. Dasselbe gilt für ein Volume, das deine Daten schon enthält: Ohne [`external: true`](https://docs.docker.com/reference/compose-file/volumes/#external) setzt Compose den Projektnamen davor und beginnt mit einem leeren.
 
 ## Fallstricke bei der Migration
 
@@ -194,6 +199,6 @@ Inline-Werte sind in der Datei und in `docker inspect` sichtbar; eine `env_file`
 
 Das von Hand zu machen ist für einen Container in Ordnung. Es hört auf, in Ordnung zu sein, wenn du unter Zeitdruck eine Wand aus `-p`-, `-v`- und `-e`-Flags übersetzt und sich eine falsch verschachtelte Liste oder ein nicht in Anführungszeichen gesetzter Port einschleicht.
 
-Der [Docker Run to Compose Konverter](/docker-run-to-compose/) erledigt den mechanischen Teil in beide Richtungen: Füge einen `docker run`-Befehl ein, um den äquivalenten `docker-compose.yml`-Service zu erhalten, oder füge einen Compose-Service ein, um die Run-Zeile nachzubauen — inklusive Ports, Volumes, Environment, Netzwerken, Capabilities, Ressourcen-Limits und Healthchecks. Er sagt dir Bescheid über die Flags und Schlüssel, die sich wirklich nicht abbilden lassen, statt sie stillschweigend wegzulassen, und er läuft vollständig in deinem Browser, sodass Befehle, die private Registries nennen oder geheimnistragende Umgebungsvariablen enthalten, niemals den Tab verlassen.
+Der [Docker Run to Compose Konverter](/docker-run-to-compose/) erledigt den mechanischen Teil in beide Richtungen: Füge einen einzelnen `docker run`-Befehl ein (ohne `sudo` davor), um den äquivalenten `docker-compose.yml`-Service zu erhalten, oder füge einen Compose-Service ein, um die Run-Zeile nachzubauen — inklusive Ports, Volumes, Environment, Netzwerken, Capabilities, Ressourcen-Limits und Healthchecks. Er sagt dir Bescheid über die Flags und Schlüssel, die sich wirklich nicht abbilden lassen, statt sie stillschweigend wegzulassen, und er läuft vollständig in deinem Browser, sodass Befehle, die private Registries nennen oder geheimnistragende Umgebungsvariablen enthalten, niemals den Tab verlassen.
 
 Migriere den Befehl, lies die Warnungen, committe die Datei.

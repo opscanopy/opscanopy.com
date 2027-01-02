@@ -2,7 +2,7 @@
 title: "Migrating from cron to systemd timers"
 description: "Converting crontab entries into systemd .timer and .service units — OnCalendar syntax, logging, randomized delays, catch-up runs and the migration gotchas."
 pubDate: 2026-05-20
-updatedDate: 2026-10-04
+updatedDate: 2027-01-02
 tags: ["systemd", "cron", "linux"]
 relatedTool:
   name: "Cron to systemd Converter"
@@ -96,16 +96,10 @@ The hardest part of the migration is the schedule field, because systemd uses `O
 There are also convenient shorthands — `hourly`, `daily`, `weekly`, `monthly` — so `OnCalendar=daily` is equivalent to midnight every day. The single most useful command during migration is `systemd-analyze calendar`, which parses an expression and shows you the next firing times:
 
 ```bash
-$ systemd-analyze calendar --iterations=3 'Mon..Fri *-*-* 09:00:00'
-  Original form: Mon..Fri *-*-* 09:00:00
-Normalized form: Mon..Fri *-*-* 09:00:00
-    Next elapse: Mon 2026-06-08 09:00:00 UTC
-       From now: 4h 12min left
-       (next 3)  Tue 2026-06-09 09:00:00 UTC
-                 Wed 2026-06-10 09:00:00 UTC
+systemd-analyze calendar --iterations=3 'Mon..Fri *-*-* 09:00:00'
 ```
 
-If that output matches what your cron line did, the schedule is correct. If it doesn’t, you’ve caught the bug before it shipped.
+The option [`--iterations=3`](https://man7.org/linux/man-pages/man1/systemd-analyze.1.html) asks for the next three times instead of one. If they match what your cron line did, the schedule is correct. If they don’t, you’ve caught the bug before it shipped.
 
 ## Converting cron to systemd: the schedules that don’t map one-to-one
 
@@ -177,8 +171,10 @@ sudo systemctl start backup.service  # trigger a manual run to test now
 
 `systemctl start backup.service` runs the job immediately, independent of the schedule — the cleanest way to confirm the service half works before trusting the timer.
 
+If the job renews certificates, check its dates as well: from 10 February 2027, Let’s Encrypt certificates last 64 days instead of 90. [Does your renewal still work?](/blog/lets-encrypt-64-day-certificates/) shows which schedules come too late.
+
 ## Don’t hand-translate every field
 
-The mechanical part — turning five cron fields into an `OnCalendar` line and scaffolding the `.timer`/`.service` pair — is exactly the kind of thing that’s easy to get subtly wrong by hand, especially with step values, ranges, and day-of-week edge cases. Our **Cron to systemd Converter** does it in the browser: paste a crontab line, get a ready-to-edit timer and service unit with the correct `OnCalendar` expression and migration notes, with nothing uploaded anywhere.
+The mechanical part — turning five cron fields into an `OnCalendar` line and scaffolding the `.timer`/`.service` pair — is exactly the kind of thing that’s easy to get subtly wrong by hand, especially with step values, ranges, and day-of-week edge cases. Our **Cron to systemd Converter** does it in the browser: paste a crontab, one line at a time, and get a ready-to-edit timer and service unit with the correct `OnCalendar` expression and migration notes, with nothing uploaded anywhere.
 
 [Convert your crontab to systemd timers →](/cron-to-systemd/)

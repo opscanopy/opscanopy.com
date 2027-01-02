@@ -269,6 +269,103 @@ export const HOSTED_RUNNERS: readonly string[] = [
   'xcode-27-xlarge',
 ];
 
+/* ── Runners with an end date, 2027-01-01 ────────────────────────────────────
+ * From the announcements of GitHub; `page` is the source of each row.
+ *
+ * The engine has no clock, so the severity is written here and changed by hand:
+ * `info` while the end is more than half a year away, then `warning`. When a
+ * day has passed, take the name out of HOSTED_RUNNERS and leave the row. Next:
+ * 2027-04-17 ubuntu-22.04 has ended; 2027-08-02 macos-15 becomes a warning. */
+
+export interface RunnerEnd {
+  labels: readonly string[];
+  /** The last day, as GitHub announced it. */
+  date: string;
+  /** `warning`, unless the row says otherwise. */
+  severity?: 'info';
+  /** What to use instead, in the order of `labels`. */
+  next: readonly string[];
+  page: string;
+}
+
+const ISSUES = 'https://github.com/actions/runner-images/issues/';
+
+export const RUNNER_ENDS: readonly RunnerEnd[] = [
+  {
+    labels: ['ubuntu-22.04', 'ubuntu-22.04-arm'],
+    date: '2027-04-17',
+    next: ['ubuntu-24.04', 'ubuntu-24.04-arm'],
+    page: `${ISSUES}14254`,
+  },
+  {
+    labels: ['macos-15', 'macos-15-intel', 'macos-15-large', 'macos-15-xlarge'],
+    date: '2027-11-29',
+    severity: 'info',
+    next: ['macos-26', 'macos-26-intel', 'macos-26-large', 'macos-26-xlarge'],
+    page: `${ISSUES}15456`,
+  },
+  {
+    labels: ['macos-14', 'macos-14-large', 'macos-14-xlarge'],
+    date: '2026-11-02',
+    next: ['macos-26', 'macos-26-large', 'macos-26-xlarge'],
+    page: `${ISSUES}13518`,
+  },
+  {
+    labels: ['macos-13', 'macos-13-large', 'macos-13-xlarge'],
+    date: '2025-12-04',
+    next: ['macos-26-intel', 'macos-26-large', 'macos-26-xlarge'],
+    page: `${ISSUES}13046`,
+  },
+  {
+    labels: ['windows-2019'],
+    date: '2025-06-30',
+    next: ['windows-2025'],
+    page: `${ISSUES}12045`,
+  },
+  {
+    labels: ['ubuntu-20.04'],
+    date: '2025-04-15',
+    next: ['ubuntu-24.04'],
+    page: `${ISSUES}11101`,
+  },
+  {
+    labels: ['macos-12', 'macos-12-large', 'macos-12-xlarge'],
+    date: '2024-12-03',
+    next: ['macos-26-intel', 'macos-26-large', 'macos-26-xlarge'],
+    page: `${ISSUES}10721`,
+  },
+  {
+    labels: ['macos-11'],
+    date: '2024-06-28',
+    next: ['macos-26-intel'],
+    page: 'https://github.blog/changelog/2024-05-20-actions-upcoming-changes-to-github-hosted-macos-runners/',
+  },
+  {
+    labels: ['ubuntu-18.04'],
+    date: '2023-04-03',
+    next: ['ubuntu-24.04'],
+    page: `${ISSUES}6002`,
+  },
+  {
+    labels: ['macos-10.15'],
+    date: '2022-12-01',
+    next: ['macos-26-intel'],
+    page: `${ISSUES}5583`,
+  },
+  {
+    labels: ['windows-2016'],
+    date: '2022-03-15',
+    next: ['windows-2022'],
+    page: `${ISSUES}4312`,
+  },
+  {
+    labels: ['ubuntu-16.04'],
+    date: '2021-09-20',
+    next: ['ubuntu-24.04'],
+    page: `${ISSUES}3287`,
+  },
+];
+
 /** Labels GitHub gives every self-hosted runner. */
 export const SELF_HOSTED_LABELS: readonly string[] = [
   'self-hosted',

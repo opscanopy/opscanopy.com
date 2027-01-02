@@ -75,6 +75,7 @@ export const CICD_FIXTURES: ToolFixture[] = [
     slug: 'github-actions-validator',
     family: 'cm',
     hashKey: '#gha=',
+    writesAddress: false,
     seededResultString: 'pull_request_target checks out untrusted PR code.',
     invalidInput: 'just a scalar',
     calmErrorString:
@@ -130,6 +131,7 @@ export const CICD_FIXTURES: ToolFixture[] = [
     slug: 'github-actions-expression-tester',
     family: 'cm',
     hashKey: '#s=',
+    writesAddress: false,
     seededResultString: 'Always-true footgun (runner#1173)',
     invalidInput: '${{ true && }}',
     calmErrorString:
@@ -177,6 +179,7 @@ export const CICD_FIXTURES: ToolFixture[] = [
     slug: 'gitlab-ci-validator',
     family: 'cm',
     hashKey: '#glci=',
+    writesAddress: false,
     seededResultString: 'No issues found.',
     invalidInput: 'just a scalar',
     calmErrorString:
@@ -227,6 +230,7 @@ export const CICD_FIXTURES: ToolFixture[] = [
     slug: 'env-example-checker',
     family: 'cm',
     hashKey: null,
+    writesAddress: false,
     seededResultString: 'STRIPE_SECRET_KEY',
     invalidInput: 'const x = process.env.NOT_IN_THE_EXAMPLE;',
     calmErrorString: 'Unexpected error while checking.',
@@ -278,6 +282,7 @@ export const CICD_FIXTURES: ToolFixture[] = [
     slug: 'docker-run-to-compose',
     family: 'cm',
     hashKey: '#s=',
+    writesAddress: false,
     seededResultString: 'image: nginx:alpine',
     invalidInput: 'docker run -d -p 80:80',
     calmErrorString:

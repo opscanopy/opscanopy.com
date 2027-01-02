@@ -1,6 +1,8 @@
 import type { PagesContent } from './en';
 
 const UPDATED = '2026-08-03';
+/** Privacy and security pages, revised separately from the terms. */
+const UPDATED_PRIVACY = '2027-01-02';
 
 const es: Partial<PagesContent> = {
   ui: {
@@ -27,7 +29,7 @@ const es: Partial<PagesContent> = {
     eyebrow: 'Privacidad',
     heading: 'Tus datos nunca salen de tu dispositivo.',
     lead: 'OpsCanopy está diseñado con la privacidad por delante. Cada herramienta se ejecuta por completo en tu navegador: no hay servidor que reciba tu entrada, no hay cuenta que crear y no hay nada que subir. Esta política explica exactamente qué significa eso.',
-    updated: UPDATED,
+    updated: UPDATED_PRIVACY,
     sections: [
       {
         heading: 'La versión corta',
@@ -63,9 +65,12 @@ const es: Partial<PagesContent> = {
           'oc-roadmap-… (una clave por cada hoja de ruta de aprendizaje) — qué temas has marcado en esa hoja de ruta.',
           'oc-guide-…-pos (una clave por cada guía) — tu última posición de lectura en esa guía.',
           'oc-tools-v1 — las herramientas que has fijado y las últimas que has usado, para que los apartados «Continúa donde lo dejaste» y «Tus herramientas» puedan mostrarlas.',
-          'oc-last-v1 — la última entrada que escribiste en una herramienta, restaurada automáticamente la próxima vez que abras esa misma herramienta. Nunca en las cinco herramientas cuya entrada suele ser un secreto — el Decodificador de JWT, el Generador de Hash, el Codificador/Decodificador Base64, el Verificador de Env Example y el Decodificador de Certificados. En todas las demás, un valor que parezca una credencial — un bloque de clave privada, un token de API, un JWT o una contraseña dentro de una URL — se rechaza antes de escribirlo, así que un secreto pegado donde no esperabas tampoco se guarda.',
-          'oc-snap-v1 — instantáneas que decidiste guardar explícitamente con el botón «Guardar instantánea», para volver a esa entrada exacta más tarde. Disponible en todas las herramientas, incluidas las cinco anteriores, ya que guardar una es una acción deliberada tuya.',
+          'oc-cron-tz — la zona horaria que elegiste en el probador de expresiones cron.',
+          'oc-tests-v1 — tu progreso en los exámenes de práctica: de cada examen, tu mejor resultado, el número de intentos y la fecha del último.',
+          'oc-last-v1 — la última entrada que escribiste en una herramienta, restaurada automáticamente la próxima vez que abras esa misma herramienta. Nunca en las cinco herramientas cuya entrada suele ser un secreto — el Decodificador de JWT, el Generador de Hash, el Codificador/Decodificador Base64, el Verificador de Env Example y el Decodificador de Certificados. En todas las demás, un valor que parezca una credencial — un bloque de clave privada, un token de API, un JWT o una contraseña dentro de una URL — se rechaza antes de escribirlo, así que un secreto pegado donde no esperabas tampoco se guarda. El conversor Docker Run to Compose tampoco guarda nada cuando avisa de que un enlace contendría un secreto, y entonces elimina el comando que había guardado antes.',
+          'oc-snap-v1 — instantáneas que decidiste guardar explícitamente con el botón «Guardar instantánea», para volver a esa entrada exacta más tarde. Disponible en todas las herramientas, incluidas las cinco anteriores, ya que guardar una es una acción deliberada tuya. La herramienta Base64 no guarda un Secret completo de Kubernetes, y el conversor Docker Run to Compose no guarda un comando mientras muestra su nota sobre un secreto.',
           'oc-handoff-v1 — un traspaso único cuando sigues un enlace tipo «Decodificar como JWT» entre dos herramientas. Vive solo en esta pestaña (sessionStorage, no localStorage) y se elimina en cuanto la herramienta de destino lo lee — nunca se lleva en la URL de la página, así que nunca queda en tu historial de navegación.',
+          'Las páginas y los archivos que abres también se guardan como copias en la caché de tu navegador, para que se abran sin conexión. Cada página se guarda con su dirección simple, sin lo que escribiste ni tus palabras de búsqueda.',
           'Borrar los datos del sitio en tu navegador elimina todo esto. El progreso de Mission 90 puede sobrevivir a un borrado mediante el archivo o código de copia de seguridad del hub de Mission 90.',
         ],
       },
@@ -170,7 +175,7 @@ const es: Partial<PagesContent> = {
     eyebrow: 'Seguridad',
     heading: 'Qué protege lo que pegas.',
     lead: 'Todas las herramientas de aquí se ejecutan en tu propio navegador. Esta página explica qué te aporta eso realmente, qué no, y cómo comprobarlo tú mismo en lugar de creernos.',
-    updated: UPDATED,
+    updated: UPDATED_PRIVACY,
     sections: [
       {
         heading: 'La arquitectura ES la garantía',
@@ -198,7 +203,7 @@ const es: Partial<PagesContent> = {
         heading: 'De qué NO te protege esto',
         body: [
           'Una extensión de navegador con permiso para leer páginas puede leer lo que pegas aquí, igual que en cualquier otro sitio. También puede hacerlo cualquiera con acceso a tu máquina desbloqueada, o el malware que haya en ella. Ejecutarse en tu navegador nos quita a nosotros de la ecuación; no quita todo lo demás que ya está ahí.',
-          'Nada de aquí avala las cosas que pegas. Un certificado que esta herramienta considere válido puede seguir siendo un certificado en el que no deberías confiar, y un workflow que esta herramienta reporte como limpio puede seguir estando mal de formas que no comprueba — cada página de herramienta lista lo que deliberadamente no mira.',
+          'Nada de aquí avala las cosas que pegas. Un certificado que esta herramienta considere válido puede seguir siendo un certificado en el que no deberías confiar, y un workflow que esta herramienta reporte como limpio puede seguir estando mal de formas que no comprueba — muchas páginas de herramientas listan lo que deliberadamente no miran.',
           'Y ten más cuidado con el hábito que con el sitio: si pegar secretos en una página web se vuelve rutina, el riesgo está en la siguiente página donde lo hagas.',
         ],
       },
@@ -215,6 +220,15 @@ const es: Partial<PagesContent> = {
           'El sitio tiene licencia MIT y todo el repositorio es público, incluidos los motores de las herramientas y sus tests. Si alguna afirmación de esta página te importa, el código que la respalda se puede leer — y las cabeceras de seguridad son un único archivo que puedes inspeccionar en la pestaña de red de tu navegador.',
         ],
       },
+    ],
+    links: [
+      { label: 'Política de privacidad', href: '/es/privacy/' },
+      {
+        label: 'SECURITY.md en GitHub',
+        href: 'https://github.com/opscanopy/opscanopy.com/blob/main/SECURITY.md',
+        external: true,
+      },
+      { label: 'security.txt', href: '/.well-known/security.txt' },
     ],
   },
 
@@ -271,6 +285,7 @@ const es: Partial<PagesContent> = {
         ],
       },
     ],
+    links: [{ label: 'Contacto', href: '/es/contact/' }],
   },
 
   contact: {

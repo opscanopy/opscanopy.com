@@ -11,6 +11,8 @@
 import type { PagesContent } from './en';
 
 const UPDATED = '2026-08-03';
+/** Privacy and security pages, revised separately from the terms. */
+const UPDATED_PRIVACY = '2027-01-02';
 
 const fr: Partial<PagesContent> = {
   ui: {
@@ -37,7 +39,7 @@ const fr: Partial<PagesContent> = {
     eyebrow: 'Confidentialité',
     heading: 'Vos données ne quittent jamais votre appareil.',
     lead: 'OpsCanopy est conçu pour la confidentialité avant tout. Chaque outil s’exécute entièrement dans votre navigateur — il n’y a aucun serveur pour recevoir vos données, aucun compte à créer et rien à téléverser. Cette politique explique précisément ce que cela signifie.',
-    updated: UPDATED,
+    updated: UPDATED_PRIVACY,
     sections: [
       {
         heading: 'En résumé',
@@ -73,9 +75,12 @@ const fr: Partial<PagesContent> = {
           'oc-roadmap-… (une clé par roadmap d’apprentissage) — les sujets que vous avez cochés sur cette roadmap.',
           'oc-guide-…-pos (une clé par guide) — votre dernière position de lecture dans ce guide.',
           'oc-tools-v1 — les outils que vous avez épinglés et les derniers que vous avez utilisés, afin que les sections « Reprenez où vous en étiez » et « Vos outils » puissent les afficher.',
-          'oc-last-v1 — la dernière saisie effectuée dans un outil, restaurée automatiquement la prochaine fois que vous ouvrez ce même outil. Jamais utilisé pour les cinq outils dont la saisie est habituellement un secret — Décodeur JWT, Générateur de hash, Encodeur/décodeur Base64, le Vérificateur Env Example et le Décodeur de certificats. Sur tous les autres outils, une valeur qui ressemble à un identifiant — un bloc de clé privée, un jeton d’API, un JWT ou un mot de passe dans une URL — est refusée avant d’être écrite : un secret collé à un endroit inattendu n’est donc pas conservé non plus.',
-          'oc-snap-v1 — les instantanés que vous avez explicitement choisi de conserver via le bouton « Enregistrer un instantané », pour retrouver cette saisie exacte plus tard. Disponible sur chaque outil, y compris les cinq ci-dessus, puisqu\'en enregistrer un est votre propre action délibérée.',
+          'oc-cron-tz — le fuseau horaire que vous avez choisi dans le testeur d’expressions cron.',
+          'oc-tests-v1 — votre progression dans les tests d’entraînement : pour chaque test, votre meilleur score, le nombre de tentatives et la date de la dernière.',
+          'oc-last-v1 — la dernière saisie effectuée dans un outil, restaurée automatiquement la prochaine fois que vous ouvrez ce même outil. Jamais utilisé pour les cinq outils dont la saisie est habituellement un secret — Décodeur JWT, Générateur de hash, Encodeur/décodeur Base64, le Vérificateur Env Example et le Décodeur de certificats. Sur tous les autres outils, une valeur qui ressemble à un identifiant — un bloc de clé privée, un jeton d’API, un JWT ou un mot de passe dans une URL — est refusée avant d’être écrite : un secret collé à un endroit inattendu n’est donc pas conservé non plus. Le convertisseur Docker Run to Compose n’enregistre rien non plus lorsqu’il avertit qu’un lien contiendrait un secret, et il supprime alors la commande qu’il avait gardée auparavant.',
+          'oc-snap-v1 — les instantanés que vous avez explicitement choisi de conserver via le bouton « Enregistrer un instantané », pour retrouver cette saisie exacte plus tard. Disponible sur chaque outil, y compris les cinq ci-dessus, puisqu\'en enregistrer un est votre propre action délibérée. L’outil Base64 n’enregistre pas un Secret Kubernetes entier, et le convertisseur Docker Run to Compose n’enregistre pas une commande tant qu’il affiche sa note sur un secret.',
           'oc-handoff-v1 — un transfert unique lorsque vous suivez un lien comme « Décoder en tant que JWT » entre deux outils. Il ne vit que dans cet onglet (sessionStorage, pas localStorage) et est supprimé dès que l\'outil de destination le lit — jamais transporté dans l\'URL de la page, donc jamais présent dans votre historique de navigation.',
+          'Les pages et les fichiers que vous ouvrez sont aussi gardés en copie dans le cache de votre navigateur, pour s’ouvrir sans connexion. Une page est enregistrée sous sa simple adresse, sans votre saisie ni vos mots de recherche.',
           'Effacer les données de sites de votre navigateur supprime tout cela. La progression Mission 90 peut survivre à un effacement grâce au fichier ou au code de sauvegarde du hub Mission 90.',
         ],
       },
@@ -180,7 +185,7 @@ const fr: Partial<PagesContent> = {
     eyebrow: 'Sécurité',
     heading: 'Ce qui protège ce que vous collez.',
     lead: 'Chaque outil ici s’exécute dans votre propre navigateur. Cette page explique ce que cela vous apporte réellement, ce que cela n’apporte pas, et comment le vérifier vous-même plutôt que de nous croire.',
-    updated: UPDATED,
+    updated: UPDATED_PRIVACY,
     sections: [
       {
         heading: 'L’architecture EST la garantie',
@@ -208,7 +213,7 @@ const fr: Partial<PagesContent> = {
         heading: 'Ce contre quoi cela ne vous protège PAS',
         body: [
           'Une extension de navigateur autorisée à lire les pages peut lire ce que vous collez ici, exactement comme sur n’importe quel site. De même pour quiconque a accès à votre machine déverrouillée, ou pour un logiciel malveillant installé dessus. S’exécuter dans votre navigateur nous retire du tableau ; cela ne retire pas tout le reste qui s’y trouve déjà.',
-          'Rien ici ne se porte garant de ce que vous collez. Un certificat que cet outil déclare valide peut rester un certificat auquel vous ne devriez pas faire confiance, et un workflow que cet outil signale comme propre peut rester faux d’une manière qu’il ne vérifie pas — chaque page d’outil liste ce qu’elle ne regarde délibérément pas.',
+          'Rien ici ne se porte garant de ce que vous collez. Un certificat que cet outil déclare valide peut rester un certificat auquel vous ne devriez pas faire confiance, et un workflow que cet outil signale comme propre peut rester faux d’une manière qu’il ne vérifie pas — de nombreuses pages d’outils listent ce qu’elles ne regardent délibérément pas.',
           'Et méfiez-vous de l’habitude plus que du site : si coller des secrets dans une page web devient une routine, le risque se trouve dans la page suivante où vous le ferez.',
         ],
       },
@@ -225,6 +230,15 @@ const fr: Partial<PagesContent> = {
           'Le site est sous licence MIT et l’intégralité du dépôt est publique, y compris les moteurs des outils et leurs tests. Si une affirmation de cette page compte pour vous, le code qui la sous-tend est lisible — et les en-têtes de sécurité tiennent dans un seul fichier que vous pouvez inspecter dans l’onglet réseau de votre navigateur.',
         ],
       },
+    ],
+    links: [
+      { label: 'Politique de confidentialité', href: '/fr/privacy/' },
+      {
+        label: 'SECURITY.md sur GitHub',
+        href: 'https://github.com/opscanopy/opscanopy.com/blob/main/SECURITY.md',
+        external: true,
+      },
+      { label: 'security.txt', href: '/.well-known/security.txt' },
     ],
   },
 
@@ -281,6 +295,7 @@ const fr: Partial<PagesContent> = {
         ],
       },
     ],
+    links: [{ label: 'Contact', href: '/fr/contact/' }],
   },
 
   contact: {

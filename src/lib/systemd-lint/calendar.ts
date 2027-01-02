@@ -176,8 +176,11 @@ function parseValue(token: string, spec: FieldSpec): number | null {
  * A bare `* /step` never reaches here — `validateOnCalendar` rejects it up front
  * with a dedicated message, because it is the single most common mistake and
  * deserves the specific fix rather than a generic parse error.
+ *
+ * `fromEnd` marks a day written with `~`, which counts down from the end of the
+ * month, so its step has to fit towards 1.
  */
-function checkComponent(raw: string, spec: FieldSpec): string | null {
+function checkComponent(raw: string, spec: FieldSpec, fromEnd = false): string | null {
   if (raw === '') {
     return `A ${spec.name.toLowerCase()} is missing from this calendar expression.`;
   }
@@ -235,6 +238,21 @@ function checkComponent(raw: string, spec: FieldSpec): string | null {
     }
     if (value < spec.min || value > spec.max) {
       return `${spec.name} ${base} is out of range — systemd allows ${spec.min}..${spec.max}.`;
+    }
+    // systemd (`chain_valid`) wants room for at least one repetition after the
+    // start. Only the open form is checked: with an end, as in `05..10/6`, it
+    // drops the step instead and reads `05`.
+    if (stepText !== null) {
+      const step = Number(stepText);
+      // A second of 60 is a leap second; no step may land on it.
+      const fits = fromEnd
+        ? value - step >= spec.min
+        : spec.fractional
+          ? value + step < 60
+          : value + step <= spec.max;
+      if (!fits) {
+        return `The step in “${item}” is too large to repeat within the ${spec.name.toLowerCase()} range, so systemd rejects it. Write “${base}” alone.`;
+      }
     }
   }
   return null;
@@ -300,14 +318,14 @@ function checkDate(raw: string): string | null {
     return (
       checkComponent(parts[0], YEAR) ??
       checkComponent(parts[1], MONTH) ??
-      checkComponent(parts[2], DAY) ??
+      checkComponent(parts[2], DAY, tilde !== -1) ??
       (tilde === -1 ? neverElapses(parts[1], parts[2]) : null)
     );
   }
   if (parts.length === 2) {
     return (
       checkComponent(parts[0], MONTH) ??
-      checkComponent(parts[1], DAY) ??
+      checkComponent(parts[1], DAY, tilde !== -1) ??
       (tilde === -1 ? neverElapses(parts[0], parts[1]) : null)
     );
   }

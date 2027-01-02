@@ -581,6 +581,16 @@ const trigChipItems = prerenderedTriggerExamples.map((ex) => ({ label: ex.label 
     // are not typing: they run their own evaluation and must not schedule a
     // debounced, recorded one behind it.
     let quiet = false;
+    // Both tabs as the #s= link filled them; null without such a link.
+    let linked: string | null = null;
+    /** What is on screen has changed, so the link in the address is an old one: take it out. */
+    function dropOldLink(): void {
+      if (linked === null || linked === JSON.stringify([exprState(), trigState()])) return;
+      linked = null;
+      // NB: window.history — keep it explicit; `history` (unprefixed) is the
+      // CodeMirror commands extension, imported dynamically inside init().
+      try { window.history.replaceState(window.history.state, '', location.pathname + location.search); } catch { /* Safari throttle */ }
+    }
     const write = (v: EditorView, doc: string): void => {
       quiet = true;
       try { setDoc(v, doc); } finally { quiet = false; }
@@ -595,11 +605,11 @@ const trigChipItems = prerenderedTriggerExamples.map((ex) => ({ label: ex.label 
 
     const exprView = makeEditor(exprHost, examples.expressionExamples[0]?.expression ?? '', {
       label: 'GitHub Actions if condition or expression',
-      onChange: () => onExprInput(),
+      onChange: () => { dropOldLink(); onExprInput(); },
     });
     const ctxView = makeEditor(ctxHost, JSON.stringify(engine.defaultContext(), null, 2), {
       label: 'Editable mock evaluation context (JSON)',
-      onChange: () => onExprInput(),
+      onChange: () => { dropOldLink(); onExprInput(); },
     });
 
     // The build-time text stand-ins have done their job (no-JS visitors and
@@ -609,7 +619,7 @@ const trigChipItems = prerenderedTriggerExamples.map((ex) => ({ label: ex.label 
     const wfView = makeEditor(wfHost, examples.triggerExamples[0]?.workflow ?? '', {
       label: 'Workflow YAML',
       yaml: true,
-      onChange: () => onSimInput(),
+      onChange: () => { dropOldLink(); onSimInput(); },
     });
 
     function activate(which: 'expr' | 'trig'): void {
@@ -737,7 +747,7 @@ const trigChipItems = prerenderedTriggerExamples.map((ex) => ({ label: ex.label 
         return;
       }
 
-      setSummary(exprSummary, exprSummaryText(result), false);
+      setSummary(exprSummary, exprSummaryText(result), Boolean(result.error));
       exprResults.innerHTML = exprResultHtml(result, { contextError: parsed.error });
       setShare(shareExpr, shareUrlFor(exprState()));
       if (user) recordToolLastInput(SLUG, JSON.stringify(exprState()));
@@ -809,6 +819,7 @@ const trigChipItems = prerenderedTriggerExamples.map((ex) => ({ label: ex.label 
         if (!ex) return;
         write(wfView, ex.workflow);
         applyEventToForm(ex.event);
+        dropOldLink();
         pressChip(trigChipsWrap, chip);
         runSim(true);
       });
@@ -821,8 +832,8 @@ const trigChipItems = prerenderedTriggerExamples.map((ex) => ({ label: ex.label 
     onSimInput = () => { if (quiet) return; clearChips(trigChipsWrap); simTyped(); };
 
     // The event scenario form is part of the simulation input.
-    evEvent?.addEventListener('change', () => { syncEventFields(); onSimInput(); });
-    [evBranch, evTag, evFiles].forEach((f) => f?.addEventListener('input', () => onSimInput()));
+    evEvent?.addEventListener('change', () => { syncEventFields(); dropOldLink(); onSimInput(); });
+    [evBranch, evTag, evFiles].forEach((f) => f?.addEventListener('input', () => { dropOldLink(); onSimInput(); }));
 
     // ── Context presets ──
     root.querySelectorAll<HTMLButtonElement>('.ga-preset').forEach((btn) => {
@@ -840,19 +851,6 @@ const trigChipItems = prerenderedTriggerExamples.map((ex) => ({ label: ex.label 
         ctx.github = gh as never;
         write(ctxView, JSON.stringify(ctx, null, 2));
         runExpr(true);
-      });
-    });
-
-    // ── Share — Copy link copies the #s= URL (copy.ts); the click also puts
-    // that state in the address bar, as the old Share button did. ──
-    [shareExpr, shareTrig].forEach((btn) => {
-      btn?.addEventListener('click', () => {
-        const url = btn.dataset.copy ?? '';
-        const at = url.indexOf('#s=');
-        if (at < 0) return;
-        // NB: window.history — keep it explicit; `history` (unprefixed) is the
-        // CodeMirror commands extension, imported dynamically inside init().
-        try { window.history.replaceState(null, '', url.slice(at)); } catch { /* Safari throttle */ }
       });
     });
 
@@ -874,6 +872,7 @@ const trigChipItems = prerenderedTriggerExamples.map((ex) => ({ label: ex.label 
       if (st && st.t === 'trig') {
         if (typeof st.w === 'string') write(wfView, st.w);
         if (st.v) applyEventToForm(st.v as never);
+        dropOldLink();
         clearChips(trigChipsWrap);
         activate('trig');
         runSim(user);
@@ -910,6 +909,7 @@ const trigChipItems = prerenderedTriggerExamples.map((ex) => ({ label: ex.label 
     else if (st && st.t === 'trig') seededTrig = applyState(st, false);
     if (!seededExpr) runExpr(false);
     if (!seededTrig) runSim(false);
+    if (location.hash.startsWith('#s=')) linked = JSON.stringify([exprState(), trigState()]);
   }
 
   boot();

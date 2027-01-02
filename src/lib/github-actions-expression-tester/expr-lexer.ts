@@ -28,6 +28,8 @@ export interface Token {
   text: string;
   /** Decoded value for `string`/`number` literals. */
   value?: string | number;
+  /** A string whose closing quote is missing. */
+  unterminated?: true;
   /** 0-based offsets into the lexed body. */
   from: number;
   to: number;
@@ -69,6 +71,7 @@ export function lex(body: string): Token[] {
       const start = i;
       i++; // opening quote
       let decoded = '';
+      let closed = false;
       while (i < n) {
         if (body[i] === "'") {
           if (body[i + 1] === "'") {
@@ -77,6 +80,7 @@ export function lex(body: string): Token[] {
             continue;
           }
           i++; // closing quote
+          closed = true;
           break;
         }
         decoded += body[i];
@@ -88,15 +92,21 @@ export function lex(body: string): Token[] {
         value: decoded,
         from: start,
         to: i,
+        ...(closed ? {} : { unterminated: true as const }),
       });
       continue;
     }
 
-    // Number: decimal, float (.5), hex (0x..), exponent — parse with Number().
-    if (isDigit(c) || (c === '.' && isDigit(body[i + 1] ?? ''))) {
+    // Number: decimal, float (.5), hex (0x..), octal (0o..), exponent — parse with Number().
+    // The sign belongs to the number; the language has no arithmetic.
+    const signed = (c === '-' || c === '+') && /^(?:\.?\d|Infinity\b)/.test(body.slice(i + 1, i + 10));
+    if (signed || isDigit(c) || (c === '.' && isDigit(body[i + 1] ?? ''))) {
       const start = i;
-      // Hex.
-      if (c === '0' && (body[i + 1] === 'x' || body[i + 1] === 'X')) {
+      if (signed) i++;
+      if (body[i] === 'I') {
+        i += 'Infinity'.length;
+      } else if (!signed && c === '0' && /[xXoO]/.test(body[i + 1] ?? '')) {
+        // Hex and octal.
         i += 2;
         while (i < n && /[0-9a-fA-F]/.test(body[i])) i++;
       } else {

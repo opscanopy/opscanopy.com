@@ -110,6 +110,7 @@ export const SECURITY_ENCODING_FIXTURES: ToolFixture[] = [
     slug: 'jwt-decoder',
     family: 'textarea',
     hashKey: null,
+    writesAddress: false,
     seededResultString: '"name": "John Doe"',
     invalidInput: 'not-a-jwt',
     calmErrorString:
@@ -166,6 +167,7 @@ export const SECURITY_ENCODING_FIXTURES: ToolFixture[] = [
     slug: 'hash-generator',
     family: 'textarea',
     hashKey: null,
+    writesAddress: false,
     seededResultString: '900150983cd24fb0d6963f7d28e17f72',
     invalidInput: 'zzz-not-the-abc-vector',
     calmErrorString:
@@ -227,9 +229,9 @@ export const SECURITY_ENCODING_FIXTURES: ToolFixture[] = [
     // right; only the missing live eval keeps J7 from proving it.
     //
     // `hashKey: '#s='` is right — `encodeState()` writes exactly that prefix,
-    // a user-initiated convert `replaceState`s it (449 chars for the seeded
-    // example), and reloading or opening the link in a fresh context rebuilds
-    // the same notes. But J3's junk-hash step cannot pass: the `#s=` payload is
+    // and opening the link in a fresh context rebuilds the same notes. Since
+    // 2027-01 only Copy link makes that link (`writesAddress: false`). But J3's
+    // junk-hash step cannot pass: the `#s=` payload is
     // a base64url-encoded `{src,dst,text}` blob, not the raw input, so
     // `'#s=' + encodeURIComponent(invalidInput)` is an unparseable state that
     // `decodeState()` correctly discards, falling back to the seeded example.
@@ -238,6 +240,7 @@ export const SECURITY_ENCODING_FIXTURES: ToolFixture[] = [
     slug: 'cve-ignore-converter',
     family: 'cm',
     hashKey: '#s=',
+    writesAddress: false,
     seededResultString: 'Snyk requires a path; defaulted to “*” for CVE-2023-44487.',
     invalidInput: '!!bogus!!',
     calmErrorString: 'Skipped line 1: “!!bogus!!” is not a recognized vulnerability ID.',
@@ -283,6 +286,7 @@ export const SECURITY_ENCODING_FIXTURES: ToolFixture[] = [
     slug: 'base64-encoder-decoder',
     family: 'textarea',
     hashKey: null,
+    writesAddress: false,
     seededResultString: 'aGVsbG8gd29ybGQ=',
     invalidInput: '!!!not base64!!!',
     calmErrorString:
@@ -336,6 +340,7 @@ export const SECURITY_ENCODING_FIXTURES: ToolFixture[] = [
     slug: 'timestamp-converter',
     family: 'textarea',
     hashKey: '#t=',
+    writesAddress: true,
     seededResultString: '2018-01-18T01:30:22.000Z',
     invalidInput: 'not-a-timestamp',
     calmErrorString: 'Could not read that as a Unix timestamp or a date string.',

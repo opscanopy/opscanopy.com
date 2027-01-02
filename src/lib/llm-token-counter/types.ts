@@ -5,6 +5,8 @@ export type EncodingId = 'o200k_base' | 'cl100k_base';
 /** The subset of gpt-tokenizer's per-encoding module the engine uses. */
 export interface Encoder {
   encode(text: string, opts?: { disallowedSpecial?: Set<string> }): number[];
+  /** The same tokens as `encode`, one array for each piece of the text. */
+  encodeGenerator?(text: string, opts?: { disallowedSpecial?: Set<string> }): Iterable<number[]>;
   decodeGenerator(tokens: Iterable<number>): Generator<string, void, void>;
 }
 

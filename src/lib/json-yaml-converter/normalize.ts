@@ -307,3 +307,17 @@ export function collectStrings(value: unknown, limit = 500): string[] {
   visit(value);
   return out;
 }
+
+/** True when a mapping anywhere in the value carries `key`. */
+export function hasFlattenedMappingKey(value: unknown, key: string): boolean {
+  const seen = new Set<object>();
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (typeof node !== 'object' || node === null || seen.has(node)) continue;
+    seen.add(node);
+    if (!Array.isArray(node) && key in node) return true;
+    for (const child of Object.values(node)) stack.push(child);
+  }
+  return false;
+}

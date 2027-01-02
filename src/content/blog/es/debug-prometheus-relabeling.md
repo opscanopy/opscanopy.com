@@ -2,7 +2,7 @@
 title: "Prometheus descartó mi target: depurando relabel_configs"
 description: "Un target o una etiqueta desapareció tras el relabeling. Depura relabel_configs frente a metric_relabel_configs, el anclaje de regex y la lógica de keep/drop."
 pubDate: 2026-06-16
-updatedDate: 2026-10-04
+updatedDate: 2027-01-02
 tags: ["prometheus","observability","relabeling"]
 lang: es
 translationOf: "debug-prometheus-relabeling"
@@ -19,7 +19,7 @@ Añadiste un nuevo exporter, recargaste Prometheus, abriste `/targets` y no est�
 
 Hay dos fallos distintos y conviene ponerles nombre antes de empezar a escarbar.
 
-El primero es el **target descartado**: nunca aparece bajo `/targets`, ni siquiera en estado "down". El service discovery lo encontró, pero una regla `keep` o `drop` lo eliminó antes de que se ejecutara el scrape. Prometheus no registra esto: desde su punto de vista, no pasó nada raro.
+El primero es el **target descartado**: nunca aparece bajo `/targets`, ni siquiera en estado "down". El service discovery lo encontró, pero una regla `keep` o `drop` lo eliminó antes de que se ejecutara el scrape. Prometheus no registra esto: desde su punto de vista, no pasó nada raro. Aun así puedes preguntarle a la API por él, como se ve más abajo.
 
 El segundo es la **etiqueta que desaparece**: el target se scrapea bien, pero una etiqueta que esperabas ya no está, o quedó sobrescrita con algo inesperado. Lo ves en `/targets` (pasa el cursor sobre las etiquetas) o al consultar las series y notar que la dimensión por la que querías agrupar no está.
 
@@ -128,7 +128,7 @@ Necesitas un regex que tenga en cuenta el `;`, por ejemplo `api;.*`. Una source 
   target_label: __address__
 ```
 
-Este es el más insidioso, porque un `instance` o un `__address__` vacío no lanza ningún error: simplemente produce un target que no se puede scrapear o que choca con otro.
+Este es el más insidioso, porque un `instance` vacío no lanza ningún error: el target simplemente choca con otro. Un `__address__` vacío es distinto: Prometheus [registra "Creating target failed"](https://github.com/prometheus/prometheus/blob/v3.17.0/scrape/scrape.go#L459) (no se pudo crear el target) y no scrapea nada.
 
 ## Un flujo de trabajo para depurar
 
@@ -136,7 +136,7 @@ Cuando falta un target, trabaja de arriba hacia abajo. La idea central es recupe
 
 ### 1. Vuelca las etiquetas del target, incluidas las __meta_
 
-Prometheus expone las etiquetas de discovery previas al relabeling —las etiquetas `__meta_*`—, pero solo para los targets que sobrevivieron al relabeling, así que un target totalmente descartado no aparecerá. El truco es recargar con las reglas de relabeling quitadas temporalmente (o reducidas a un único `keep` permisivo) y luego leer las etiquetas de discovery en crudo:
+Prometheus [conserva las etiquetas previas al relabeling](https://prometheus.io/docs/prometheus/latest/querying/api/#targets), el conjunto `__meta_*`, para los targets activos **y** para los descartados. No tienes que cambiar las reglas:
 
 ```bash
 # Show discovered labels for the job, including the __meta_* set the
@@ -147,12 +147,14 @@ curl -s 'localhost:9090/api/v1/targets?state=active' \
         | .discoveredLabels'
 ```
 
-`discoveredLabels` es la entrada de tus `relabel_configs`. `labels` es la salida. Si un target se descarta por completo, también puedes leer directamente el estado del service discovery:
+`discoveredLabels` es la entrada de tus `relabel_configs`. `labels` es la salida. Para un target que se descartó por completo, pide los descartados:
 
 ```bash
-curl -s localhost:9090/api/v1/targets/metadata >/dev/null  # sanity check API is up
-curl -s 'localhost:9090/service-discovery' # the SD page shows pre-relabel labels
+curl -s 'localhost:9090/api/v1/targets?state=dropped' \
+  | jq '.data.droppedTargets[].discoveredLabels'
 ```
+
+La misma lista está en la página **Service Discovery** de la interfaz web. Si has configurado `keep_dropped_targets`, ambas muestran los targets descartados solo hasta ese límite.
 
 ### 2. Prueba las reglas contra esas etiquetas
 

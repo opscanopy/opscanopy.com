@@ -2,6 +2,7 @@
 title: "Learn DevOps in 90 days: the incident-first path"
 description: "A free day-by-day path from Linux to Kubernetes with playable incident missions. The full plan, the design decisions, and the honest tradeoffs."
 pubDate: 2026-07-12
+updatedDate: 2027-01-02
 tags: ["devops", "career", "learning"]
 relatedTool:
   name: "Mission: 90 Days DevOps"
@@ -12,7 +13,7 @@ relatedTool:
 
 There is a moment every new ops engineer remembers: the first time something real breaks. The tutorial ended weeks ago, the happy path is nowhere in sight, and a pod is stuck in `CrashLoopBackOff` — or a cron job silently stopped, or the whole site answers 502. Tutorials teach commands. Incidents teach engineers.
 
-That gap is why we built [Mission: 90 Days DevOps](/mission-90/) — a free, guided program that takes you from your first terminal command to job-ready in 90 days, one focused lesson a day, with a story-driven incident mission to fix at the end of every week. All 90 days and all 10 missions are live now. No signup, no email wall, no paywall; your progress saves in your own browser. This post explains what's in it, the order and why, and the design decisions behind it — including the ones with real tradeoffs.
+That gap is why we built [Mission: 90 Days DevOps](/mission-90/) — a free, guided program that takes you from your first terminal command to job-ready in 90 days, one focused lesson a day, with ten story-driven incident missions to fix along the way. All 90 days and all 10 missions are live now. No signup, no email wall, no paywall; your progress saves in your own browser. This post explains what's in it, the order and why, and the design decisions behind it — including the ones with real tradeoffs.
 
 ## The ordering rule: every layer must let you debug the layer above it
 
@@ -26,7 +27,7 @@ The program's order comes from one rule: **every layer must let you debug the la
 
 So the 90 days run Linux first, containers second, cloud third, orchestration fourth, and job preparation last — 45 to 60 minutes a day, roughly 80 hours of core work in total. That is a real commitment, not a "10 minutes a day" promise, but it fits alongside a full-time job, and 90 days is short enough that you can see the finish line from Day 1.
 
-![The 90-day path: five phases from Linux fundamentals to job-ready, with an incident mission capping every week](/blog/learn-devops-in-90-days-diagram.svg)
+![The 90-day path: five phases from Linux fundamentals to job-ready, with ten incident missions along the way](/blog/learn-devops-in-90-days-diagram.svg)
 
 ## The five phases
 
@@ -36,7 +37,7 @@ So the 90 days run Linux first, containers second, cloud third, orchestration fo
 
 **Phase 3 — AWS (Days 46–65).** IAM and VPC first — because most AWS confusion is "why can't this thing talk to that thing", and the answer is almost always a security group or a subnet route — then S3, RDS, load balancers and monitoring. **Project 2** deploys the same `linkstash` container properly: ECS Fargate behind an ALB with RDS Postgres across two availability zones.
 
-**Phase 4 — Kubernetes & Terraform (Days 66–85).** Pods, Services, config, probes, ingress and Helm — practiced on local `kind` clusters first, so mistakes are free — then Terraform, so infrastructure becomes reviewable code instead of console clicks. **Project 3** is the capstone: `linkstash` again, now on k3s on a single EC2 instance, provisioned entirely by Terraform, packaged as a Helm chart, served over real TLS by Traefik and cert-manager.
+**Phase 4 — Kubernetes & Terraform (Days 66–85).** Pods, Services, config, probes, ingress and Helm — practiced on local `kind` clusters first, so mistakes are free — then Terraform, so infrastructure becomes reviewable code instead of console clicks. Read every plan before you apply it: [`# forces replacement`](/blog/terraform-forces-replacement/) means that a resource is destroyed and created again. **Project 3** is the capstone: `linkstash` again, now on k3s on a single EC2 instance, provisioned entirely by Terraform, packaged as a Helm chart, served over real TLS by Traefik and cert-manager.
 
 **Phase 5 — Job-Ready (Days 86–90).** The part every roadmap skips: turning the work into a hire. A resume rebuilt around the three projects, portfolio and GitHub polish, incident-management fundamentals — severity levels, blameless postmortems, error budgets — and an interview drill. Every day of the program ends with three to five interview questions, so by Day 86 you have already answered more than 300.
 
@@ -48,11 +49,11 @@ The design decision we would defend hardest: the program builds **one applicatio
 
 ## Incidents are the curriculum, not a bonus
 
-Reading about `journalctl` and using it at 00:14 during an outage are different skills, and only one of them is a job. So the week caps are not quizzes — they are **missions**: story-driven incident simulations that run in a terminal in your browser. No setup, no cloud account, no code required.
+Reading about `journalctl` and using it at 00:14 during an outage are different skills, and only one of them is a job. So ten of the 90 days are built around **missions**: story-driven incident simulations that run in a terminal in your browser. No setup, no cloud account, no code required.
 
-You start week one with *Server Down!* — a production web server is down at 2 a.m. and you have to find the runaway process, kill it, and bring nginx back. By the final week you face *The Midnight Outage*: a SEV-1 where a single security-group change cascades into failed load-balancer health checks, a DNS failover, and pods in the failover region that cannot start because someone deleted the Secret they mount. The fix has to land **upstream-first** — reopen the network path, restore the Secret, then confirm DNS healed — in that order, because restarting pods was never the problem.
+The first comes on Day 7, *Server Down!* — a production web server is down at 2 a.m. and you have to find the runaway process, kill it, and bring nginx back. On Day 90 you face *The Midnight Outage*: a SEV-1 where a single security-group change cascades into failed load-balancer health checks, a DNS failover, and pods in the failover region that cannot start because someone deleted the Secret they mount. The fix has to land **upstream-first** — reopen the network path, restore the Secret, then confirm DNS healed — in that order, because restarting pods was never the problem.
 
-In between: a DNS mystery, a permissions lockout, a crash-looping container stack, a broken CI pipeline, a surprise AWS bill, a dropped production table, a Kubernetes cluster in chaos, and a stale Terraform state lock. Ten missions, each rehearsing the exact diagnostic loop its week taught.
+In between: a DNS mystery, a permissions lockout, a crash-looping container stack, a broken CI pipeline, a surprise AWS bill, a dropped production table, a Kubernetes cluster in chaos, and a stale Terraform state lock. Ten missions, each rehearsing the diagnostic loop that the days before it taught.
 
 ## Designed to cost (almost) nothing
 

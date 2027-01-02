@@ -2,6 +2,7 @@
 title: "How to test GitHub Actions locally: act for whole workflows, an expression tester for if: conditions"
 description: "How to test GitHub Actions locally: run whole workflows with act in Docker, and check a single if: expression instantly with a browser-based expression tester."
 pubDate: 2026-09-03
+updatedDate: 2027-01-02
 tags: ["github-actions", "ci-cd", "testing", "developer-experience"]
 relatedTool:
   name: "GitHub Actions Expression Tester"
@@ -57,7 +58,7 @@ Install it with your platform's package manager. Homebrew, WinGet, Chocolatey, S
 
 Three things are worth setting up early:
 
-- **Runner image.** On first run, `act` asks you to pick a Micro, Medium or Large image to stand in for `ubuntu-latest`. Only Large (over 18GB) comes close to GitHub's runner, and even that misses some tools, as the user guide's [runners page](https://nektosact.com/usage/runners.html) notes.
+- **Runner image.** On first run, `act` asks you to pick a Micro, Medium or Large image to stand in for `ubuntu-latest`. Only Large ([about 17GB to download and 53GB on disk](https://github.com/nektos/act/blob/v0.2.99/cmd/root.go#L756)) comes close to GitHub's runner, and even that misses some tools, as the user guide's [runners page](https://nektosact.com/usage/runners.html) notes.
 - **Secrets.** `--secret-file` supplies the secrets your workflow references, from a file you keep out of git.
 - **`.actrc`.** A `.actrc` file in your repo (or home directory) holds the flags you'd otherwise retype on every run.
 
@@ -138,7 +139,7 @@ GitHub's own hosted infrastructure. Runner labels, exact tool versions, `GITHUB_
 
 ## Checklist: did I actually test this?
 
-1. **Lint the YAML first.** Run `actionlint`, or paste the file into the [GitHub Actions Validator](/github-actions-validator/) for YAML errors plus security checks in the browser.
+1. **Lint the YAML first.** Run `actionlint`, or paste the file into the [GitHub Actions Validator](/github-actions-validator/) for YAML errors, wrong keys and names, missing versions and [security mistakes](/blog/github-actions-security-misconfigurations/), in the browser.
 2. **Run the real job.** If the commands, the build or the side effects are what you need confidence in, run the job with `act` on an image close enough to GitHub's runner to matter.
 3. **Isolate the expression.** If a specific `if:` or `${{ }}` is what you're unsure about, evaluate it against a mock context rather than guessing from a full run.
 4. **Stay humble about the result.** A local pass is evidence, not proof, until the workflow has run on GitHub's own runners.

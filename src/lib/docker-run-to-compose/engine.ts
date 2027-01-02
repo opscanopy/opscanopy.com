@@ -28,6 +28,7 @@
 
 import yaml from 'js-yaml';
 import { base64UrlEncode, base64UrlDecode } from '../codec';
+import { DOLLAR, quoteWord, splitCommand, toWord, variableNames, type Word } from './shell-words';
 import type {
   ComposeService,
   ComposeToRunResult,
@@ -171,8 +172,8 @@ function tokenize(input: string): string[] | null {
  *  the bundle (or the next token) as its argument.
  * ────────────────────────────────────────────────────────────────────────── */
 
-/** Short flags that consume a value (`-h` is `docker run`'s hostname). */
-const SHORT_VALUE_FLAGS = new Set(['p', 'v', 'e', 'w', 'u', 'm', 'l', 'h']);
+/** Short flags that consume a value (`-h` is hostname, `-c` cpu-shares, `-a` attach). */
+const SHORT_VALUE_FLAGS = new Set(['p', 'v', 'e', 'w', 'u', 'm', 'l', 'h', 'c', 'a']);
 
 /** A parsed flag: its canonical long-ish name plus an optional value. */
 interface ParsedFlag {
@@ -351,7 +352,58 @@ const LONG_BOOL_FLAGS = new Set([
   'tty',
   'init',
   'read-only',
+  'no-healthcheck',
+  'oom-kill-disable',
+  'publish-all',
+  'quiet',
+  'sig-proxy',
+  'use-api-socket',
+  // Podman only
+  'replace',
+  'rmi',
+  'env-host',
+  'no-hosts',
 ]);
+
+/**
+ * What follows `docker run`, without `sudo`, `podman` and the options of either.
+ * A fragment (`run …`, `-d nginx`, `nginx`) is fine too. Any other command comes
+ * back by its name, as a string.
+ */
+function stripCommand(tokens: string[]): string[] | string {
+  let i = 0;
+  const at = (re: RegExp, k = i) => re.test(tokens[k] ?? '');
+  const RUNTIME = /^(?:\/.*\/)?(?:docker|podman)$/;
+  const RUN = /^(?:run|create)$/;
+  /**
+   * Skip options, `VAR=x`, `container`, and a word behind an option that is not
+   * the command: it is the option's value. In `sudo -g docker docker run` the
+   * first `docker` is one too.
+   */
+  const skip = (stop: RegExp) => {
+    let option = false;
+    for (; at(/^(?:-|container$|[A-Za-z_]\w*=)/) || (option && at(/./) && (!at(stop) || at(stop, i + 1))); i += 1) {
+      option = at(/^-[^=]+$/);
+    }
+  };
+
+  if (!at(/^-/)) skip(RUNTIME);
+  const sudo = at(/^sudo$/);
+  if (sudo) {
+    i += 1;
+    skip(RUNTIME);
+  }
+  const start = i;
+  const runtime = at(RUNTIME);
+  if (runtime) {
+    i += 1;
+    skip(RUN);
+  }
+  if (at(RUN)) return tokens.slice(i + 1);
+  const rest = tokens.slice(i);
+  const fragment = !runtime && !sudo && (rest.length < 2 || at(/^-/));
+  return !rest.length || fragment ? rest : tokens.slice(start, i + 1).join(' ');
+}
 
 /* ────────────────────────────────────────────────────────────────────────── *
  *  Flag classification — map a parsed flag onto the service model.
@@ -740,7 +792,8 @@ export function runToCompose(cmd: string): RunToComposeResult {
   const warnings: string[] = [];
 
   try {
-    const tokens = tokenize(cmd);
+    // A byte order mark and the `$ ` of a shell prompt are not part of the command.
+    const tokens = tokenize(cmd.replace(/^\uFEFF?\s*(?:\$\s+(?=(?:sudo|docker|podman)\b))?/, ''));
     if (tokens === null) {
       return {
         ok: false,
@@ -749,14 +802,14 @@ export function runToCompose(cmd: string): RunToComposeResult {
       };
     }
 
-    // Strip a leading `docker run` / `docker container run`, tolerating a bare
-    // `run …` too (people paste fragments). `docker` alone is also tolerated.
-    let rest = tokens.slice();
-    if (rest[0] === 'docker') {
-      rest = rest.slice(1);
-      if (rest[0] === 'container') rest = rest.slice(1);
+    const rest = stripCommand(tokens);
+    if (typeof rest === 'string') {
+      return {
+        ok: false,
+        warnings: [],
+        error: `\`${rest}\` is not a run command. Paste a \`docker run …\` command.`,
+      };
     }
-    if (rest[0] === 'run' || rest[0] === 'create') rest = rest.slice(1);
 
     if (rest.length === 0) {
       return {
@@ -810,19 +863,56 @@ const COMPOSE_ONLY_KEYS: Record<string, string> = {
   secrets: '`secrets` (Compose secrets) has no `docker run` equivalent — mount the secret as a file or env var instead.',
 };
 
+/** Keys that become part of the command, or have a check of their own. */
+const CARRIED_KEYS = new Set([
+  'image', 'container_name', 'hostname', 'restart', 'ports', 'volumes', 'tmpfs', 'read_only', 'environment',
+  'env_file', 'network_mode', 'networks', 'extra_hosts', 'working_dir', 'user', 'cap_add', 'cap_drop',
+  'privileged', 'mem_limit', 'cpus', 'labels', 'stdin_open', 'tty', 'healthcheck', 'entrypoint', 'command',
+]);
+
+/** The `docker run` flag for a service key that this converter does not write. */
+const FLAG_FOR_KEY: Record<string, string> = {
+  annotations: '--annotation',
+  cpuset: '--cpuset-cpus',
+  devices: '--device',
+  dns_opt: '--dns-option',
+  logging: '--log-driver',
+  mem_reservation: '--memory-reservation',
+  memswap_limit: '--memory-swap',
+  pull_policy: '--pull',
+  stop_grace_period: '--stop-timeout',
+  sysctls: '--sysctl',
+  ulimits: '--ulimit',
+  userns_mode: '--userns',
+};
+/** Keys whose flag has the same name, with `-` for `_`. */
+const SAME_FLAG = (
+  'cgroup_parent cpu_shares dns dns_search domainname expose gpus group_add init ipc label_file ' +
+  'oom_kill_disable oom_score_adj pid pids_limit platform runtime security_opt shm_size ' +
+  'stop_signal storage_opt uts volumes_from'
+).split(' ');
+
+function notCarriedOver(key: string, flag?: string): string {
+  return `\`${key}\` is not carried over.` + (flag ? ` Add \`${flag}\` to the command if you need it.` : '');
+}
+
+/** True for a value that changes nothing: null, false, '' or an empty collection. */
+function isUnset(v: unknown): boolean {
+  if (v === undefined || v === null || v === false || v === '') return true;
+  return typeof v === 'object' && Object.keys(v).length === 0;
+}
+
 /** Coerce a YAML scalar to a string; numbers/booleans become their text form. */
 function strOf(v: unknown): string {
-  // `$$` is Compose's escape for a literal `$`; docker run has no such escape.
-  if (typeof v === 'string') return v.replace(/\$\$/g, '$');
+  // `$$` is Compose's escape for a literal `$`. It stays marked until the value
+  // is quoted, because a single `$` starts a variable that Compose fills in.
+  if (typeof v === 'string') return v.replace(/\$\$/g, DOLLAR);
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
   return '';
 }
 
-/** Quote a single CLI token for the rebuilt command when it contains spaces/specials. */
-function shellQuote(s: string): string {
-  if (s === '') return "''";
-  if (/^[A-Za-z0-9_@%+=:,.\/-]+$/.test(s)) return s; // safe bare token
-  return `'${s.replace(/'/g, `'\\''`)}'`;
+function dollarText(key: string): string {
+  return key.split('$').join(DOLLAR);
 }
 
 /** Normalise a Compose list/map/scalar into an array of string items. */
@@ -831,7 +921,8 @@ function toItems(v: unknown): string[] {
   if (isRecord(v)) {
     // `environment:` / `labels:` may be a mapping: KEY: value → "KEY=value".
     return Object.entries(v).map(([k, val]) =>
-      val === null || val === undefined ? `${k}` : `${k}=${strOf(val)}`,
+      // Compose fills in variables in values only, so a `$` in a key is text.
+      val === null || val === undefined ? dollarText(k) : `${dollarText(k)}=${strOf(val)}`,
     );
   }
   const s = strOf(v);
@@ -963,6 +1054,32 @@ export function composeToRun(yamlText: string): ComposeToRunResult {
   }
 
   const warnings: string[] = [];
+  const variables = new Set<string>();
+  const quote = (word: Word, tilde = false): string => {
+    for (const name of variableNames(word)) variables.add(name);
+    return quoteWord(word, tilde);
+  };
+  const shellQuote = (s: string): string => quote(toWord(s));
+
+  /** The words of a one-line `command:` / `entrypoint:`; null when Compose refuses it. */
+  const lineWords = (key: string, line: string): string[] | null => {
+    const split = splitCommand(line);
+    if (split === null) return null;
+    if (split.stop !== '') {
+      warnings.push(
+        `Docker Compose reads a one-line \`${key}:\` without a shell and stops at the first unquoted \`${split.stop}\`. ` +
+          `It ignores the rest, and so does this command. If you need a shell, write \`${key}: sh -c "…"\`.`,
+      );
+    }
+    return split.words.map((word) => quote(word));
+  };
+  const refused = (key: string): ComposeToRunResult => ({
+    ok: false,
+    warnings: [],
+    error:
+      `Docker Compose refuses this \`${key}:\` (invalid command line string). Check the quotes, ` +
+      'brackets and backslashes, or write it as a list.',
+  });
 
   try {
     const parts: string[] = ['docker', 'run', '-d'];
@@ -995,12 +1112,30 @@ export function composeToRun(yamlText: string): ComposeToRunResult {
       ? service.volumes.filter((x) => !isTmpfs(x))
       : service.volumes;
     for (const vol of toMappingItems(diskVols, longVolumeToShort, 'volume', warnings))
-      parts.push('-v', shellQuote(vol));
+      parts.push('-v', quote(toWord(vol), true));
     for (const env of toItems(service.environment)) parts.push('-e', shellQuote(env));
     for (const f of toItems(service.env_file)) parts.push('--env-file', shellQuote(f));
 
     if (service.network_mode) parts.push('--network', shellQuote(strOf(service.network_mode)));
-    for (const net of toItems(service.networks)) parts.push('--network', shellQuote(net));
+    if (isRecord(service.networks)) {
+      Object.entries(service.networks).forEach(([net, raw], index) => {
+        const settings = isRecord(raw) ? raw : {};
+        const aliases = toItems(settings.aliases);
+        // `--network-alias` belongs to the first network; a further one takes
+        // its aliases in the long form of `--network`.
+        if (index > 0 && aliases.length > 0) {
+          parts.push('--network', shellQuote([`name=${net}`, ...aliases.map((alias) => `alias=${alias}`)].join(',')));
+        } else {
+          parts.push('--network', shellQuote(net));
+          for (const alias of aliases) parts.push('--network-alias', shellQuote(alias));
+        }
+        for (const [key, value] of Object.entries(settings)) {
+          if (key !== 'aliases' && !isUnset(value)) warnings.push(notCarriedOver(`networks.${net}.${key}`));
+        }
+      });
+    } else {
+      for (const net of toItems(service.networks)) parts.push('--network', shellQuote(net));
+    }
     for (const host of toItems(service.extra_hosts)) parts.push('--add-host', shellQuote(host));
 
     if (service.working_dir) parts.push('-w', shellQuote(strOf(service.working_dir)));
@@ -1021,7 +1156,10 @@ export function composeToRun(yamlText: string): ComposeToRunResult {
       const hc = service.healthcheck as Record<string, unknown>;
       const test = hc.test;
       let cmd = '';
-      if (Array.isArray(test)) {
+      const off = hc.disable === true || (Array.isArray(test) && test[0] === 'NONE');
+      if (off) {
+        warnings.push(notCarriedOver('healthcheck: disable', '--no-healthcheck'));
+      } else if (Array.isArray(test)) {
         // ["CMD-SHELL", "curl …"] or ["CMD", "curl", "…"].
         const arr = test.map(strOf);
         cmd = arr[0] === 'CMD-SHELL' || arr[0] === 'CMD' ? arr.slice(1).join(' ') : arr.join(' ');
@@ -1048,8 +1186,12 @@ export function composeToRun(yamlText: string): ComposeToRunResult {
           for (const extra of ep.slice(1)) entrypointArgs.push(shellQuote(extra));
         }
       } else {
-        const ep = strOf(service.entrypoint);
-        if (ep) parts.push('--entrypoint', shellQuote(ep));
+        const ep = lineWords('entrypoint', strOf(service.entrypoint));
+        if (ep === null) return refused('entrypoint');
+        if (ep.length > 0) {
+          parts.push('--entrypoint', ep[0]);
+          entrypointArgs.push(...ep.slice(1));
+        }
       }
     }
 
@@ -1058,6 +1200,10 @@ export function composeToRun(yamlText: string): ComposeToRunResult {
       if (key in service && service[key] !== undefined && service[key] !== null) {
         warnings.push(msg);
       }
+    }
+    for (const key of Object.keys(service)) {
+      if (CARRIED_KEYS.has(key) || key in COMPOSE_ONLY_KEYS || key.startsWith('x-') || isUnset(service[key])) continue;
+      warnings.push(notCarriedOver(key, SAME_FLAG.includes(key) ? `--${key.replace(/_/g, '-')}` : FLAG_FOR_KEY[key]));
     }
 
     const image = strOf(service.image);
@@ -1079,11 +1225,18 @@ export function composeToRun(yamlText: string): ComposeToRunResult {
       if (Array.isArray(service.command)) {
         for (const c of service.command) parts.push(shellQuote(strOf(c)));
       } else {
-        // A string command is the SHELL form — a single shell line. Run it via
-        // `sh -c '<line>'` and quote it as one argument so operators like `&&`
-        // survive a round-trip instead of being re-tokenised by the parser.
-        parts.push('sh', '-c', shellQuote(strOf(service.command)));
+        const words = lineWords('command', strOf(service.command));
+        if (words === null) return refused('command');
+        parts.push(...words);
       }
+    }
+
+    if (variables.size > 0) {
+      warnings.push(
+        `This command uses variables: ${[...variables].map((name) => `\`${name}\``).join(', ')}. ` +
+          'Docker Compose also reads them from a `.env` file, and your shell does not. ' +
+          'Set them before you run it.',
+      );
     }
 
     return { ok: true, command: parts.join(' '), warnings };

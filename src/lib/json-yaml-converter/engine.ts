@@ -47,7 +47,8 @@ import {
   maskQuoted,
   stripBom,
 } from './diagnose';
-import { collectStrings, findIntegerLikeKeys, walkDocument, walkStream } from './normalize';
+import { findTemplatePlaceholder } from './template';
+import { collectStrings, findIntegerLikeKeys, hasFlattenedMappingKey, walkDocument, walkStream } from './normalize';
 import type {
   ConvertOptions,
   ConvertResult,
@@ -72,6 +73,9 @@ export type {
 };
 
 const NO_STATS: ConvertStats = { docs: 0, keys: 0, depth: 0 };
+
+/** What js-yaml turns a mapping into when it is used as a key. */
+const FLATTENED_MAPPING = '[object Object]';
 
 /** How many lookalike values one quoting note will name before eliding. */
 const MAX_NAMED_VALUES = 6;
@@ -182,10 +186,19 @@ function yamlToJson(
   try {
     docs = loadAll(text);
   } catch (err) {
-    return failure('yaml-to-json', detected, [...diagnostics, describeYamlError(err, text)]);
+    const error = describeYamlError(err, text);
+    // A placeholder on an earlier or the same line is the cause, not the symptom.
+    const template = findTemplatePlaceholder(text);
+    const cause = template && template.line! <= (error.line ?? Infinity) ? template : error;
+    return failure('yaml-to-json', detected, [...diagnostics, cause]);
   }
 
-  if (hasComplexKey(masked)) {
+  const flattenedMapping = !text.includes(FLATTENED_MAPPING) && hasFlattenedMappingKey(docs, FLATTENED_MAPPING);
+  if (flattenedMapping) {
+    const template = findTemplatePlaceholder(text);
+    if (template) return failure('yaml-to-json', detected, [...diagnostics, template]);
+  }
+  if (flattenedMapping || hasComplexKey(masked)) {
     diagnostics.push({
       id: 'complex-key-flattened',
       severity: 'warning',

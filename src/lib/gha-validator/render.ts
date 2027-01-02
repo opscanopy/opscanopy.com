@@ -55,9 +55,14 @@ export function severityIcon(sev: Severity): string {
   return ICON_INFO;
 }
 
-/** Render remediation text, escaping HTML but rendering `code` spans inline. */
-export function remediationHtml(text: string): string {
-  return escapeHtml(text).replace(/`([^`]+)`/g, (_m, code: string) => `<code>${code}</code>`);
+/** What a finding quotes from the file (“…”, „…“, «…») is left as the visitor
+ *  wrote it; every other `span` is code. No branch can run past the next
+ *  opening mark, so a long text costs one pass. */
+const QUOTED_OR_CODE = /“[^“”]*”|„[^„“]*“|«[^«»]*»|`([^`]+)`/g;
+
+/** The text of a finding: escaped first, then `code` spans drawn as code. */
+export function findingTextHtml(text: string): string {
+  return escapeHtml(text).replace(QUOTED_OR_CODE, (all, code?: string) => (code ? `<code>${code}</code>` : all));
 }
 
 /** The parse-error banner (result.error). No role="alert": `#gha-summary`
@@ -89,18 +94,18 @@ export function findingHtml(f: Finding): string {
     typeof f.line === 'number' && Number.isFinite(f.line)
       ? `<span class="gha-line">Line ${f.line}</span>`
       : '';
-  const detail = f.detail ? `<p class="gha-row__detail">${escapeHtml(f.detail)}</p>` : '';
+  const detail = f.detail ? `<p class="gha-row__detail">${findingTextHtml(f.detail)}</p>` : '';
   const fix = f.remediation
     ? '<div class="gha-fix">' +
       ICON_FIX +
       '<div><span class="gha-fix__label">Fix</span>' +
-      `<p class="gha-fix__text">${remediationHtml(f.remediation)}</p></div></div>`
+      `<p class="gha-fix__text">${findingTextHtml(f.remediation)}</p></div></div>`
     : '';
   return (
     `<div class="gha-row gha-row--${sev}">${icon}` +
     '<div class="gha-row__body">' +
     `<div class="gha-row__head">${pill}` +
-    `<span class="gha-row__title"><span class="sr-only">${srLabel}</span>${escapeHtml(f.title)}</span>` +
+    `<span class="gha-row__title"><span class="sr-only">${srLabel}</span>${findingTextHtml(f.title)}</span>` +
     `${line}</div>${detail}${fix}</div></div>`
   );
 }
@@ -136,6 +141,7 @@ function scopeHtml(messages: Messages): string {
 const LIMITED_IDS = [
   'unknown-key',
   'runner-label-unknown',
+  'runner-label-retired',
   'action-ref-missing',
   'expression-context-unknown',
   'context-property-unknown',

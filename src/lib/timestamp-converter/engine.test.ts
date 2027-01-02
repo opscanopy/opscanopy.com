@@ -238,3 +238,42 @@ describe('review fixes', () => {
     expect(convert('10/03/2024').notes?.join(' ')).toMatch(/month\/day\/year/);
   });
 });
+
+describe('TS1: a date without a year, and a word that is no date', () => {
+  it.each([
+    'Jul  1 09:00:00',
+    'Jul  1 09:00:00 +0000',
+    'Mon Jul  1 09:00:00',
+    'Jul  1 09:00:00 web-1 sshd[2024]: Accepted',
+    '1 Jul 09:00',
+    '10/7',
+    '01 July GMT+0200',
+    'Sept 01, 9:00 AM +0200',
+  ])('TS1-1 says that %j has no year', (input) => {
+    const r = convert(input);
+    expect(r.valid).toBe(false);
+    expect(r.error).toBe(
+      'That date has no year, so it does not name one moment. Add the year, for example Jul 1 2024 09:00:00.',
+    );
+  });
+
+  it.each(['hello 5', 'error 12', 'hello 2024', 'exit 1 2024'])('TS1-2 does not read %j as a date', (input) => {
+    const r = convert(input);
+    expect(r.valid).toBe(false);
+    expect(r.error).toMatch(/Could not read that as a Unix timestamp or a date string/);
+  });
+
+  it.each([
+    ['Mon, 01 Jul 2024 09:00:00 GMT', '2024-07-01T09:00:00.000Z'],
+    ['Mon, 01 Jul 24 09:00:00 GMT', '2024-07-01T09:00:00.000Z'],
+    ['Mon Jul  1 09:00:00 UTC 2024', '2024-07-01T09:00:00.000Z'],
+    ['Jul 1, 2024 9:00 AM UTC', '2024-07-01T09:00:00.000Z'],
+    ['2024-07-01 09:00:00Z', '2024-07-01T09:00:00.000Z'],
+    ['2024/07/01 09:00:00 +0200', '2024-07-01T07:00:00.000Z'],
+    ['7/1/2024 09:00 UTC', '2024-07-01T09:00:00.000Z'],
+    ['2024-07', '2024-07-01T00:00:00.000Z'],
+    ['+012024-07-01T00:00:00Z', '+012024-07-01T00:00:00.000Z'],
+  ])('TS1-3 still reads %j', (input, iso) => {
+    expect(convert(input).rows.find((r) => r.label === 'ISO 8601 (UTC)')?.value).toBe(iso);
+  });
+});

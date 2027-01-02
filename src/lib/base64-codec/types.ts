@@ -15,6 +15,8 @@ export interface Base64Result {
   bytes?: number;
   /** A friendly aside, e.g. when url-safe input was auto-detected / re-padded. */
   note?: string;
+  /** Decode mode: why Kubernetes and Go refuse a text that this tool accepts. */
+  strictError?: string;
 }
 
 export interface Base64Example {

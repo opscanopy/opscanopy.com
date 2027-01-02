@@ -2,6 +2,7 @@
 title: "Alertmanager: matchers, agrupamento e herança de rotas"
 description: "Referência da config de rotas do Alertmanager: matchers, match e match_re, regexes ancorados, os quatro campos de agrupamento e o que uma rota filha herda."
 pubDate: 2026-06-17
+updatedDate: 2027-01-02
 tags: ["alertmanager","observability","alerting"]
 lang: pt-br
 translationOf: "how-alertmanager-routing-works"
@@ -41,7 +42,7 @@ route:
         team: backend
 ```
 
-A rota raiz é especial: ela é acessada por **todos** os alertas, independentemente dos seus próprios matchers. É a catch-all. Seu `receiver` é o destino padrão onde um alerta cai quando nada mais específico corresponde, e seus campos de agrupamento são a base que tudo abaixo herda. Dentro da raiz fica uma lista `routes:` — seus filhos. Cada filho pode ter seu próprio `routes:`, e assim por diante árvore abaixo. Um alerta desce a partir da raiz por meio de qualquer filho que corresponda, e o receiver no qual ele acaba é o do nó onde a descida para.
+A rota raiz é especial: ela é acessada por **todos** os alertas e [não pode ter matchers próprios](https://prometheus.io/docs/alerting/latest/configuration/#route). É a catch-all. Seu `receiver` é o destino padrão onde um alerta cai quando nada mais específico corresponde, e seus campos de agrupamento são a base que tudo abaixo herda. Dentro da raiz fica uma lista `routes:` — seus filhos. Cada filho pode ter seu próprio `routes:`, e assim por diante árvore abaixo. Um alerta desce a partir da raiz por meio de qualquer filho que corresponda, e o receiver no qual ele acaba é o do nó onde a descida para.
 
 Então, quando você ler um `alertmanager.yml`, não percorra a lista de rotas procurando a regra que corresponde. Comece na raiz e desça. A árvore de rotas do Alertmanager é uma árvore de decisão que você percorre de cima para baixo, em profundidade.
 
@@ -68,7 +69,7 @@ routes:
       env: 'prod-.*'
 ```
 
-A forma moderna `matchers:` carrega o operador inline. São quatro: `=` (igual a), `!=` (diferente de), `=~` (regex corresponde) e `!~` (regex não corresponde). Os valores podem estar entre aspas ou sem aspas. As duas formas mais antigas são açúcar sintático sobre o mesmo mecanismo — `match:` é um conjunto de matchers `=`, e `match_re:` é um conjunto de matchers `=~`.
+A forma moderna `matchers:` carrega o operador inline. São quatro: `=` (igual a), `!=` (diferente de), `=~` (regex corresponde) e `!~` (regex não corresponde). Os valores podem estar entre aspas ou sem aspas. As duas formas mais antigas são açúcar sintático sobre o mesmo mecanismo — `match:` é um conjunto de matchers `=`, e `match_re:` é um conjunto de matchers `=~`. O Alertmanager [marca as duas como obsoletas](https://prometheus.io/docs/alerting/latest/configuration/#route), então escreva rotas novas com `matchers:`.
 
 Dois detalhes confundem as pessoas o tempo todo:
 

@@ -275,3 +275,72 @@ describe('convert — persona review 2026-10-07', () => {
     expect(convert('0 3 * * * /x').timerUnit).toContain('Persistent=true');
   });
 });
+
+describe('convert — growth 2027-01', () => {
+  // CS1 (with SU1 in systemd-lint): an open-ended step that cannot repeat inside
+  // its range is refused by systemd (`00:00/60` and `20/4:00` are EINVAL in its
+  // own test-calendarspec.c), while cron reads it as the start value alone.
+  const SINGLE_RUN_STEPS: Array<[string, string]> = [
+    ['*/60 * * * * /x', '*-*-* *:00:00'],
+    ['*/90 * * * * /x', '*-*-* *:00:00'],
+    ['0 */24 * * * /x', '*-*-* 00:00:00'],
+    ['0 0 1 */12 * /x', '*-01-01 00:00:00'],
+    ['0 0 */31 * * /x', '*-*-01 00:00:00'],
+    ['1-5/10 * * * * /x', '*-*-* *:01:00'],
+    ['50/15 * * * * /x', '*-*-* *:50:00'],
+  ];
+  for (const [line, expected] of SINGLE_RUN_STEPS) {
+    it(`CS1: “${line}” becomes the start value alone`, () => {
+      const r = convert(line);
+      expect(r.onCalendar).toBe(expected);
+      expect(validateOnCalendar(r.onCalendar).error).toBeUndefined();
+      expect(r.notes.join(' ')).not.toMatch(/approximat/i);
+    });
+  }
+
+  it('CS1: a step that does repeat keeps its form', () => {
+    expect(convert('*/30 * * * * /x').onCalendar).toBe('*-*-* *:00/30:00');
+    expect(convert('*/59 * * * * /x').onCalendar).toBe('*-*-* *:00/59:00');
+    expect(convert('0 */12 * * * /x').onCalendar).toBe('*-*-* 00/12:00:00');
+    expect(convert('0 0 */30 * * /x').onCalendar).toBe('*-*-01/30 00:00:00');
+  });
+
+  // CS2: the form /etc/crontab itself uses.
+  it('CS2: moves root to User= whatever follows it', () => {
+    const r = convert('17 * * * * root cd / && run-parts --report /etc/cron.hourly');
+    expect(r.serviceUnit).toContain('User=root\n');
+    expect(r.serviceUnit).toContain('ExecStart=cd / && run-parts --report /etc/cron.hourly\n');
+    expect(r.notes.join(' ')).toMatch(/shell syntax/);
+  });
+
+  it('CS2: other words before a command without a path are left alone', () => {
+    const r = convert('17 * * * * nice cd /');
+    expect(r.serviceUnit).not.toContain('User=');
+    expect(r.serviceUnit).toContain('ExecStart=nice cd /\n');
+    expect(convert('0 3 * * * root').serviceUnit).toContain('ExecStart=root\n');
+  });
+
+  // CS3: systemd takes the first word of ExecStart= as the program.
+  it('CS3: moves a leading variable assignment to Environment=', () => {
+    const r = convert('0 3 * * * FOO=bar /opt/x');
+    expect(r.serviceUnit).toContain('Environment=FOO=bar\n');
+    expect(r.serviceUnit).toContain('ExecStart=/opt/x\n');
+    expect(r.notes.join(' ')).toContain('Environment=');
+    const ids = (line: string) => lint(convert(line).serviceUnit).findings.map((f) => f.id);
+    expect(ids('0 3 * * * FOO=bar /opt/x')).toEqual(ids('0 3 * * * /opt/x'));
+  });
+
+  it('CS3: moves several assignments, also after the user column and with an escaped %', () => {
+    const r = convert(String.raw`0 3 * * * root LANG=C FMT=\%Y /opt/x --all`);
+    expect(r.serviceUnit).toContain('User=root\nEnvironment=LANG=C\nEnvironment=FMT=%%Y\nExecStart=/opt/x --all\n');
+  });
+
+  it('CS3: leaves quoted values, shell lines and a lone assignment where they are', () => {
+    for (const command of ['FOO="a b" /opt/x', 'PATH=$PATH:/opt /opt/x', 'FOO=1 /opt/a && /opt/b', 'FOO=bar']) {
+      const r = convert(`0 3 * * * ${command}`);
+      expect(r.serviceUnit, command).not.toContain('Environment=');
+      expect(r.serviceUnit, command).toContain(`ExecStart=${command}\n`);
+      expect(r.notes.join(' '), command).toMatch(/\/bin\/sh/);
+    }
+  });
+});

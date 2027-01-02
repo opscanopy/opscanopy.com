@@ -45,6 +45,7 @@ import type { UiKey } from '../i18n/ui/en';
 const lang: Locale = (Astro.currentLocale as Locale) ?? DEFAULT_LOCALE;
 const t = useTranslations(lang);
 const catLabel = (cat: string) => t(`category.${cat}` as UiKey);
+const searchPath = localizeKey('/search', lang);
 ---
 
 {/* Pinned/recent shelf — every live tool gets a hidden tile so the client
@@ -141,7 +142,15 @@ const catLabel = (cat: string) => t(`category.${cat}` as UiKey);
           data-empty-tpl={t('tools.emptyTitle')}
           data-empty-fallback={t('tools.emptyQueryFallback')}
         >
-          <p class="body-md text-ink"><span id="tool-empty-msg"></span></p>
+          <p class="body-md text-ink [overflow-wrap:anywhere]"><span id="tool-empty-msg"></span></p>
+          {/* No href and no text until the script fills both from the typed words. */}
+          <a
+            id="tool-site-search"
+            class="link-cta body-md mt-2 inline-block py-2.5 [overflow-wrap:anywhere]"
+            data-path={searchPath}
+            data-label={t('search.wholeSite')}
+            hidden
+          ></a>
           <p class="body-sm mt-1 text-body">{t('tools.emptyHint')}</p>
           <div class="mt-4 flex flex-wrap items-center gap-2">
             <button type="button" data-example="subnet" class="example-chip chip">subnet</button>
@@ -179,6 +188,7 @@ const catLabel = (cat: string) => t(`category.${cat}` as UiKey);
 
 <script>
   import { TOOL_PREFS_KEY, parseToolPrefs, unpinnedRecentSlugs } from '../lib/tool-prefs/prefs';
+  import { siteSearchHref, siteSearchLabel } from '../lib/palette/site-search';
 
   (function initShelf() {
     const shelf = document.getElementById('tools-shelf');
@@ -220,6 +230,7 @@ const catLabel = (cat: string) => t(`category.${cat}` as UiKey);
     const search = document.getElementById('tool-search') as HTMLInputElement | null;
     const empty = document.getElementById('tool-empty');
     const emptyMsg = document.getElementById('tool-empty-msg');
+    const siteLink = document.getElementById('tool-site-search') as HTMLAnchorElement | null;
     const sortSelect = document.getElementById('tool-sort') as HTMLSelectElement | null;
     const grid = document.getElementById('tool-grid');
     const chips = Array.from(document.querySelectorAll<HTMLElement>('.cat-chip'));
@@ -344,6 +355,12 @@ const catLabel = (cat: string) => t(`category.${cat}` as UiKey);
           return label;
         });
       }
+      // No tool: offer the same words to the search of the whole site.
+      if (siteLink) {
+        siteLink.hidden = visible > 0 || !raw;
+        siteLink.href = siteSearchHref(siteLink.dataset.path || '/search/', raw);
+        siteLink.textContent = siteSearchLabel(siteLink.dataset.label || '', raw);
+      }
       if (empty) empty.classList.toggle('hidden', visible > 0);
     }
     // The jump lands on the filter row, not on the section heading: once the
@@ -387,7 +404,13 @@ const catLabel = (cat: string) => t(`category.${cat}` as UiKey);
         target.scrollTo({ left: Math.max(0, left), behavior: reduce ? 'auto' : 'smooth' });
       });
     }
-    if (search) search.addEventListener('input', filter);
+    if (search) {
+      search.addEventListener('input', filter);
+      // Enter follows the link when it is the only thing left to do.
+      search.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && !e.isComposing && siteLink && !siteLink.hidden) siteLink.click();
+      });
+    }
     chips.forEach(function (chip) {
       chip.addEventListener('click', function (e: MouseEvent) {
         // Only a plain left click filters in place. Modified clicks (new tab /

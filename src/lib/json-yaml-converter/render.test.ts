@@ -93,3 +93,12 @@ describe('EMPTY_HTML', () => {
     expect(EMPTY_HTML).toContain('jy-empty');
   });
 });
+
+describe('an error message of two lines', () => {
+  it('keeps both lines inside the element the input is described by', () => {
+    const { html } = errorHtml('yaml-to-json', 'First <line>.\nSecond line.', true);
+    expect(html).toContain(
+      '<p id="jy-error-detail" class="jy-error__detail">First &lt;line&gt;.<br>Second line.</p>',
+    );
+  });
+});

@@ -31,8 +31,8 @@
  * a results container that is NOT `aria-live`, glossary captions instead of
  * tooltips, and `escapeHtml()` on every injected value.
  *
- * The hash is written ONLY on a valid, user-initiated evaluation — never on the
- * boot seed, never on an error, never past the 2000-char cap.
+ * The address is never written: only "Copy link" makes the link, up to the
+ * 2000-char cap. The part of an opened link goes when the text changes.
  *
  * Runtime contract (all lazy-imported inside the boot closure so neither
  * CodeMirror nor the WASM glue touches the page-shell path):
@@ -569,6 +569,8 @@ const FLAGS = [
 </style>
 
 <script>
+  import { createHashState } from '../lib/hash-state';
+  import { looksSecret } from '../lib/tool-state/last-input';
   import { getRestoredLastInput, recordToolLastInput, wireSnapshotUI } from '../lib/tool-state/wire';
   import { wireCopyButtons } from '../lib/playground-kit/copy';
   import { syncChipsByIndex, CHIP_SELECTOR } from '../lib/playground-kit/chips';
@@ -714,7 +716,7 @@ const FLAGS = [
     let highlightActiveLine: typeof import('@codemirror/view').highlightActiveLine;
     let defaultKeymap: typeof import('@codemirror/commands').defaultKeymap;
     // Named `cmHistory`, not `history`: a bare `history` would shadow
-    // `window.history`, which `writeHash` needs for replaceState.
+    // `window.history`.
     let cmHistory: typeof import('@codemirror/commands').history;
     let historyKeymap: typeof import('@codemirror/commands').historyKeymap;
     let indentWithTab: typeof import('@codemirror/commands').indentWithTab;
@@ -786,7 +788,6 @@ const FLAGS = [
     let uiState: UiState = 'loading';
     let evalTimer: number | undefined;
     let errTimer: number | undefined;
-    let lastWrittenHash: string | null = null;
     let liveReady = false;
     let engineReady = false;
     /** Monotonic run id: an async result that is not the newest is discarded. */
@@ -868,7 +869,9 @@ const FLAGS = [
               indentWithTab,
             ]),
             EditorViewCtor.updateListener.of((u) => {
-              if (!u.docChanged || !liveReady) return;
+              if (!u.docChanged) return;
+              dropOldLink();
+              if (!liveReady) return;
               setActiveChip(null);
               clearTimers();
               // The unbounded-risk warning has to be painted on the DOC CHANGE,
@@ -965,21 +968,9 @@ const FLAGS = [
       }
     }
 
-    function writeHash(fragment: string | null): void {
-      const target = fragment ?? '';
-      if (target === lastWrittenHash) return;
-      // Safari throttles replaceState (~100 per 30s) and throws — never let
-      // that break typing.
-      try {
-        if (fragment) {
-          window.history.replaceState(null, '', fragment);
-        } else {
-          window.history.replaceState(null, '', location.pathname + location.search);
-        }
-        lastWrittenHash = target;
-      } catch {
-        /* ignore */
-      }
+    /** Opened from a link and then changed: the address no longer fits the text. */
+    function dropOldLink(): void {
+      if (/[#&]q=/.test(location.hash)) createHashState('q').write(null);
     }
 
     /* ---- Render ---------------------------------------------------------- */
@@ -1050,7 +1041,6 @@ const FLAGS = [
                 : 'jq unavailable';
       setSummary(label, true);
       renderErr(result, source === 'commit');
-      if (source !== 'seed') writeHash(null);
     }
 
     /* ---- Evaluate -------------------------------------------------------- */
@@ -1066,14 +1056,12 @@ const FLAGS = [
         renderEmpty(
           'Write a jq filter above — "." is the identity filter and prints the input unchanged.',
         );
-        if (source !== 'seed') writeHash(null);
         return;
       }
       if (input.trim().length === 0 && !flags.nullInput) {
         renderEmpty(
           'Paste some JSON below — or turn on -n to run the filter once with null as its input.',
         );
-        if (source !== 'seed') writeHash(null);
         return;
       }
 
@@ -1098,15 +1086,12 @@ const FLAGS = [
               shareBtn!.hidden = false;
               shareBtn!.dataset.copy =
                 location.origin + location.pathname + location.search + fragment;
-              if (source !== 'seed') {
-                writeHash(fragment);
-                recordToolLastInput(SLUG, fragment);
-              }
+              // Asked about the text: looksSecret cannot read the encoded form.
+              if (source !== 'seed' && !looksSecret(`${program}\n${input}`)) recordToolLastInput(SLUG, fragment);
             } else {
               // Too long to be a dependable link: keep running, drop the share.
               shareBtn!.hidden = true;
               shareBtn!.dataset.copy = '';
-              if (source !== 'seed') writeHash(null);
             }
             return;
           }
@@ -1132,7 +1117,7 @@ const FLAGS = [
         });
     }
 
-    /* ---- Seed (before any listener fires, so nothing writes the hash) ---- */
+    /* ---- Seed (before any listener fires) -------------------------------- */
 
     const firstExample = examples[0];
     let seedProgram = firstExample?.program ?? '.';
@@ -1162,7 +1147,10 @@ const FLAGS = [
     }
 
     if (!fromHash) {
-      const restored = getRestoredLastInput(SLUG);
+      const restored = getRestoredLastInput(SLUG, (stored) => {
+        const state = hashApi.decodeState(stored);
+        return state && `${state.program}\n${state.input}`;
+      });
       if (restored) {
         try {
           const state = hashApi.decodeState(restored);
@@ -1212,6 +1200,7 @@ const FLAGS = [
         const key = btn.dataset.flag as keyof Flags | undefined;
         if (!key) return;
         flags = { ...flags, [key]: !flags[key] };
+        dropOldLink();
         applyFlagChrome();
         // The active example no longer describes what is on screen.
         setActiveChip(null);
@@ -1286,8 +1275,8 @@ const FLAGS = [
         engineReady = true;
         versionBadge!.textContent = version;
         versionBadge!.hidden = false;
-        // The seed evaluation — deliberately `'seed'`, so it writes no hash and
-        // records no last-input even though it happens after boot.
+        // The seed evaluation — deliberately `'seed'`, so it records no
+        // last-input even though it happens after boot.
         evaluate('seed');
       } catch (err) {
         uiState = 'failed';

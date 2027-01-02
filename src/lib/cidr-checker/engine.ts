@@ -1,6 +1,6 @@
 /**
  * CIDR / Subnet Checker — engine. Parses one IP/CIDR per line (blank lines and
- * `#` comments ignored). A line with no "/" is a bare IP to check: every bare
+ * `#` comments ignored, see ip-lines). A line with no "/" is a bare IP to check: every bare
  * IP gets an in-range verdict against every same-family range in the list.
  * Range entries are checked for overlap / containment by an interval sweep, and
  * the ranges are aggregated into the minimal covering CIDR set per address
@@ -11,13 +11,15 @@ import {
   parseCidr,
   networkAddr,
   cidrRange,
+  maskForPrefix,
   rangeToCidrs,
   relate,
-  classify,
+  classifyCidr,
   formatAddr,
   type Cidr,
   type IpVersion,
 } from '../ip-core';
+import { portError, readIpLines } from '../ip-lines';
 import type { CheckResult, CheckEntry, MembershipEntry, OverlapPair, AggGroup } from './types';
 
 const ERR_EMPTY = 'Enter one IP or CIDR per line, e.g. 10.0.0.0/24.';
@@ -101,7 +103,7 @@ function diagnoseIPv4(s: string): string {
 
 /**
  * Explain why a line failed to parse. Decision order: split at the last "/"
- * (IPv6 colons stay intact) → prefix checks → %zone → IPv6 diagnosis (has ":")
+ * (IPv6 colons stay intact) → prefix checks → port → %zone → IPv6 diagnosis (has ":")
  * → IPv4 diagnosis (has ".") → generic fallback.
  */
 function diagnoseLine(line: string): string {
@@ -120,6 +122,9 @@ function diagnoseLine(line: string): string {
     }
   }
 
+  const port = portError(addrStr);
+  if (port) return port;
+
   // %zone is valid on an interface literal, but meaningless in a range list.
   const pct = addrStr.indexOf('%');
   if (pct !== -1 && addrStr.slice(0, pct).includes(':')) {
@@ -132,10 +137,7 @@ function diagnoseLine(line: string): string {
 }
 
 export function check(input: string): CheckResult {
-  const lines = (input ?? '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0 && !l.startsWith('#'));
+  const lines = readIpLines(input ?? '');
 
   if (lines.length === 0) {
     return {
@@ -182,7 +184,7 @@ export function check(input: string): CheckResult {
       cidr: norm,
       role,
       display,
-      type: classify(c.version, net),
+      type: classifyCidr(c),
     };
     if (hostBitsStripped) entry.normalizedFrom = line;
     entries.push(entry);
@@ -190,38 +192,46 @@ export function check(input: string): CheckResult {
     parsed.push({ cidr, norm, role, display, range: cidrRange(cidr) });
   }
 
-  // Membership: every bare IP × every same-family range. A bare IP parses as
-  // /32 (or /128), so it is inside a range iff relate() is within or equal.
+  // Membership: every bare IP against the ranges of its family. The ranges are
+  // indexed by prefix length, then by network address, so an address needs one
+  // lookup per prefix length in the list (at most 33 for IPv4, 129 for IPv6)
+  // however many ranges there are.
   const membership: MembershipEntry[] = [];
-  const ranges = parsed.filter((p) => p.role === 'range');
-  // Split once, not once per host — a list of thousands of hosts × thousands of
-  // ranges rebuilt this array on every iteration.
-  const rangesByVersion: Record<IpVersion, Parsed[]> = {
-    4: ranges.filter((r) => r.cidr.version === 4),
-    6: ranges.filter((r) => r.cidr.version === 6),
+  interface FamilyRanges {
+    count: number;
+    /** Longest prefix first, which is the order the matches are listed in. */
+    byPrefix: { mask: bigint; norms: Map<bigint, string> }[];
+  }
+  const indexRanges = (version: IpVersion): FamilyRanges => {
+    const prefixes = new Map<number, Map<bigint, string>>();
+    let count = 0;
+    for (const p of parsed) {
+      if (p.role !== 'range' || p.cidr.version !== version) continue;
+      count += 1;
+      let norms = prefixes.get(p.cidr.prefix);
+      if (!norms) prefixes.set(p.cidr.prefix, (norms = new Map()));
+      norms.set(p.cidr.addr, p.norm);
+    }
+    const byPrefix = [...prefixes]
+      .sort(([a], [b]) => b - a)
+      .map(([prefix, norms]) => ({ mask: maskForPrefix(version, prefix), norms }));
+    return { count, byPrefix };
   };
+  const rangesByVersion: Record<IpVersion, FamilyRanges> = { 4: indexRanges(4), 6: indexRanges(6) };
   for (const host of parsed) {
     if (host.role !== 'ip') continue;
     const sameFamily = rangesByVersion[host.cidr.version];
     const matches: string[] = [];
-    const seen = new Set<string>();
-    for (const r of sameFamily) {
-      const rel = relate(host.cidr, r.cidr);
-      if ((rel === 'within' || rel === 'equal') && !seen.has(r.norm)) {
-        seen.add(r.norm);
-        matches.push(r.norm);
-      }
+    for (const { mask, norms } of sameFamily.byPrefix) {
+      const norm = norms.get(host.cidr.addr & mask);
+      if (norm !== undefined) matches.push(norm);
     }
-    // Most specific (longest prefix) first; sort() is stable so ties keep input order.
-    matches.sort(
-      (a, b) => Number(b.slice(b.lastIndexOf('/') + 1)) - Number(a.slice(a.lastIndexOf('/') + 1)),
-    );
     membership.push({
       ip: host.display,
       version: host.cidr.version,
-      status: sameFamily.length === 0 ? 'no-ranges' : matches.length > 0 ? 'in' : 'not-in',
+      status: sameFamily.count === 0 ? 'no-ranges' : matches.length > 0 ? 'in' : 'not-in',
       matches,
-      rangeCount: sameFamily.length,
+      rangeCount: sameFamily.count,
     });
   }
 
@@ -311,7 +321,7 @@ export function check(input: string): CheckResult {
   // them is the whole point of an all-IPs list.
   const aggregated: AggGroup[] = [];
   for (const version of [4, 6] as IpVersion[]) {
-    const probesAreMembers = rangesByVersion[version].length === 0;
+    const probesAreMembers = rangesByVersion[version].count === 0;
     const rangeList: [bigint, bigint][] = [];
     for (const p of parsed) {
       if (p.cidr.version !== version) continue;

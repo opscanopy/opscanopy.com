@@ -2,6 +2,7 @@
 title: "Alertmanager : matchers, regroupement et héritage de routes"
 description: "Référence de la config de routes Alertmanager : matchers, match et match_re, regex ancrées, les quatre champs de regroupement et ce qu'hérite une route enfant."
 pubDate: 2026-06-17
+updatedDate: 2027-01-02
 tags: ["alertmanager","observability","alerting"]
 lang: fr
 translationOf: "how-alertmanager-routing-works"
@@ -41,7 +42,7 @@ route:
         team: backend
 ```
 
-La route racine est particulière : elle est empruntée par **chaque** alerte, indépendamment de ses propres matchers. C'est le catch-all. Son `receiver` est celui par défaut sur lequel une alerte atterrit lorsque rien de plus spécifique ne correspond, et ses champs de regroupement constituent la base dont tout ce qui se trouve en dessous hérite. À l'intérieur de la racine se trouve une liste `routes:` — ses enfants. Chaque enfant peut avoir sa propre liste `routes:`, et ainsi de suite en descendant. Une alerte descend depuis la racine à travers les enfants qui correspondent, et le receiver sur lequel elle finit est celui du nœud où la descente s'arrête.
+La route racine est particulière : elle est empruntée par **chaque** alerte et [ne peut pas avoir de matchers à elle](https://prometheus.io/docs/alerting/latest/configuration/#route). C'est le catch-all. Son `receiver` est celui par défaut sur lequel une alerte atterrit lorsque rien de plus spécifique ne correspond, et ses champs de regroupement constituent la base dont tout ce qui se trouve en dessous hérite. À l'intérieur de la racine se trouve une liste `routes:` — ses enfants. Chaque enfant peut avoir sa propre liste `routes:`, et ainsi de suite en descendant. Une alerte descend depuis la racine à travers les enfants qui correspondent, et le receiver sur lequel elle finit est celui du nœud où la descente s'arrête.
 
 Donc, lorsque vous lisez un `alertmanager.yml`, ne parcourez pas la liste des routes à la recherche de la règle qui correspond. Partez de la racine et descendez. L'arbre de routes Alertmanager est un arbre de décision que l'on parcourt de haut en bas, en profondeur d'abord.
 
@@ -68,7 +69,7 @@ routes:
       env: 'prod-.*'
 ```
 
-La forme moderne `matchers:` porte son opérateur en ligne. Il y en a quatre : `=` (égal), `!=` (différent), `=~` (correspondance regex) et `!~` (non-correspondance regex). Les valeurs peuvent être entre guillemets ou nues. Les deux formes plus anciennes sont du sucre syntaxique au-dessus du même moteur — `match:` est un ensemble de matchers `=`, et `match_re:` un ensemble de matchers `=~`.
+La forme moderne `matchers:` porte son opérateur en ligne. Il y en a quatre : `=` (égal), `!=` (différent), `=~` (correspondance regex) et `!~` (non-correspondance regex). Les valeurs peuvent être entre guillemets ou nues. Les deux formes plus anciennes sont du sucre syntaxique au-dessus du même moteur — `match:` est un ensemble de matchers `=`, et `match_re:` un ensemble de matchers `=~`. Alertmanager [marque les deux comme obsolètes](https://prometheus.io/docs/alerting/latest/configuration/#route) ; écrivez donc les nouvelles routes avec `matchers:`.
 
 Deux détails font constamment trébucher :
 

@@ -29,6 +29,8 @@ export type Expr =
 export interface ParseResult {
   ast: Expr;
   error?: string;
+  /** The token the error is about. */
+  at?: Token;
 }
 
 const RESERVED: Record<string, GhaValue> = {
@@ -44,6 +46,7 @@ class Parser {
   private toks: Token[];
   private pos = 0;
   error?: string;
+  private errorAt?: Token;
 
   constructor(body: string) {
     this.toks = lex(body);
@@ -56,16 +59,20 @@ class Parser {
     return this.toks[this.pos++];
   }
   private fail(msg: string): Expr {
-    if (!this.error) this.error = msg;
+    if (!this.error) {
+      this.error = msg;
+      this.errorAt = this.peek();
+    }
     return { t: 'error', raw: msg };
   }
 
   parse(): ParseResult {
     const ast = this.parseExpr(0);
     if (!this.error && this.peek().kind !== 'eof') {
-      this.error = `Unexpected token "${this.peek().text || 'end'}" at position ${this.peek().from}.`;
+      this.fail(`Unexpected token "${this.peek().text || 'end'}" at position ${this.peek().from}.`);
     }
-    return { ast: this.error ? { t: 'error', raw: this.error } : ast, error: this.error };
+    if (this.error) return { ast: { t: 'error', raw: this.error }, error: this.error, at: this.errorAt };
+    return { ast, error: undefined };
   }
 
   /** Binding power of the binary operator the current token starts, or -1. */
@@ -136,12 +143,15 @@ class Parser {
         }
       } else if (t.kind === 'lbracket') {
         this.next();
-        const index = this.parseExpr(0);
+        // `[*]` is the long form of `.*`.
+        const star = this.peek().kind === 'star';
+        if (star) this.next();
+        const index: Expr = star ? { t: 'lit', value: null, raw: '*' } : this.parseExpr(0);
         if (this.peek().kind !== 'rbracket') {
           return this.fail(`Expected "]" at position ${this.peek().from}.`);
         }
         this.next();
-        node = { t: 'index', obj: node, index };
+        node = star ? { t: 'filter', obj: node } : { t: 'index', obj: node, index };
       } else {
         break;
       }
@@ -156,6 +166,7 @@ class Parser {
         this.next();
         return { t: 'lit', value: t.value as number, raw: t.text };
       case 'string':
+        if (t.unterminated) return this.fail(`The string at position ${t.from} has no closing quote.`);
         this.next();
         return { t: 'lit', value: (t.value as string) ?? '', raw: t.text };
       case 'ident': {

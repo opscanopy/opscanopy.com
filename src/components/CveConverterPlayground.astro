@@ -7,6 +7,9 @@
  * wires "From"/"To" format pickers and the example chips. Conversion is live
  * and debounced; "Run now" and ⌘/Ctrl + Enter convert immediately.
  *
+ * The address bar is read once, at boot (`#s=`), and never written: a pasted
+ * ignore file gets into a link only through "Copy link".
+ *
  * Built on the playground kit (src/components/playground/*): ExampleChips,
  * EditorPane (source + converted policy, side by side from 768px), RunHint,
  * SnapshotBar, ResultPanel (figure cap, live summary, copy status) and
@@ -711,8 +714,8 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
     }
 
     // Seed priority: a shared `#s=` link > a restored last-input > the first
-    // example > sensible format defaults. No seed path writes the hash or
-    // records the last input — only user-initiated conversions do.
+    // example > sensible format defaults. No seed path records the last input —
+    // only user-initiated conversions do.
     const seed = examples[0];
     let shared: ShareState | null = null;
     try {
@@ -859,8 +862,19 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       }
     }
 
-    /** Clear the `#s=` fragment without leaving a new history entry. */
-    function clearHash(): void {
+    /** Everything a `#s=` link carries: both formats and the text. */
+    function currentState(): string {
+      return JSON.stringify([fromSel!.value, toSel!.value, inputView.state.doc.toString()]);
+    }
+    const openedWith = currentState();
+
+    /**
+     * Opened from a link and then changed: the `#s=` part no longer fits what is
+     * on the page, so it goes, without a new history entry. Page anchors such as
+     * `#faq` stay.
+     */
+    function dropOpenedLink(): void {
+      if (!/[#&]s=/.test(window.location.hash) || currentState() === openedWith) return;
       try {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
       } catch {
@@ -921,7 +935,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
     function fail(source: Source, message: string): void {
       hideActions();
-      if (source !== 'seed') clearHash();
       if (source !== 'type') {
         showError(message);
         return;
@@ -949,6 +962,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       }
       running = true;
       const userInitiated = source !== 'seed';
+      if (userInitiated) dropOpenedLink();
       if (source === 'run') {
         convertBtn.classList.add('is-busy');
         convertBtn.setAttribute('aria-busy', 'true');
@@ -962,7 +976,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
           setEditorDoc(outputView, '');
           hideActions();
           renderEmpty(messagesBox!, summaryEl!);
-          if (userInitiated) clearHash();
           return;
         }
         const result = await Promise.resolve(engine.convert(fromSel!.value, toSel!.value, text, new Date()));
@@ -981,7 +994,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
         if (output.length === 0) {
           hideActions();
-          if (userInitiated) clearHash();
           return;
         }
 
@@ -996,9 +1008,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
           if (typeof hash === 'string') {
             const frag = hash.startsWith('#') ? hash : `#${hash}`;
             shareUrl = `${shareUrl}${frag}`;
-            // Only a user-initiated conversion rewrites the address bar — the
-            // seed (example, share link or restored input) never does.
-            if (userInitiated) window.history.replaceState(null, '', frag);
           }
         } catch {
           /* non-fatal: sharing just won't reflect the latest state */
@@ -1100,7 +1109,7 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
     // Convert whatever the editor ended up holding — a #s= share link, a
     // restored last input, or the seeded example — so the panel is never empty
-    // on arrival. The seed run never rewrites the hash or records the input.
+    // on arrival. The seed run never records the input.
     void convertNow('seed');
   }
 

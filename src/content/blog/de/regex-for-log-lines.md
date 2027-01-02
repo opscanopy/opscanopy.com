@@ -2,6 +2,7 @@
 title: "Robuste reguläre Ausdrücke für Log-Zeilen schreiben"
 description: "Ein praktischer Leitfaden zu Regexes, die Log-Zeilen zuverlässig parsen — Verankerung, Capture-Gruppen, Escaping, Gier und die Fehlermodi in der Produktion."
 pubDate: 2026-05-27
+updatedDate: 2027-01-02
 tags: ["regex", "logs", "parsing"]
 lang: de
 translationOf: "regex-for-log-lines"
@@ -90,6 +91,8 @@ Benannte Gruppen (`(?<status>…)`) lesen sich sechs Monate später weit besser 
 ```
 (?im)^(?<ts>\S+)\s+(?<level>error|warn|info|debug)\b
 ```
+
+JavaScript akzeptiert `(?im)` am Anfang nicht. Lassen Sie es in JavaScript und in unserem Tester weg und schalten Sie die [Flags](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_expressions#advanced_searching_with_flags) `i` und `m` ein.
 
 ## Testen Sie gegen die Zeilen, die Dinge zum Brechen bringen
 

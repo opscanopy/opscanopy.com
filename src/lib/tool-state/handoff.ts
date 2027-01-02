@@ -14,6 +14,8 @@
  * storage-writing wrapper here), verified instead via Playwright.
  */
 
+import { holdsKubernetesSecret } from './last-input';
+
 export const HANDOFF_KEY = 'oc-handoff-v1';
 
 export function buildHandoff(value: string): string {
@@ -34,8 +36,12 @@ export function parseHandoff(raw: string | null): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
-/** Write a value for one destination tool to read exactly once. */
+/**
+ * Write a value for one destination tool to read exactly once. A Kubernetes
+ * Secret manifest is never written: the destination tool opens empty.
+ */
 export function writeHandoff(value: string): void {
+  if (holdsKubernetesSecret(value)) return;
   try {
     sessionStorage.setItem(HANDOFF_KEY, buildHandoff(value));
   } catch {

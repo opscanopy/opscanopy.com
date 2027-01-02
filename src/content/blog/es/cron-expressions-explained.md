@@ -2,6 +2,7 @@
 title: "Leer expresiones cron: una guía campo por campo"
 description: "Una guía práctica, campo por campo, para leer expresiones cron — los cinco campos de tiempo, rangos, pasos, listas y @macros — y las trampas más habituales."
 pubDate: 2026-05-13
+updatedDate: 2027-01-02
 tags: ["cron", "scheduling", "devops"]
 lang: es
 translationOf: "cron-expressions-explained"
@@ -57,7 +58,7 @@ Puestos en conjunto, la expresión del párrafo inicial se descifra con claridad
  └──────────────── every 15th minute (0, 15, 30, 45)
 ```
 
-Es decir: **cada 15 minutos, entre las 9 de la mañana y las 5 de la tarde, de lunes a viernes.** Una cadencia razonable para un trabajo de sincronización que debería descansar de noche y los fines de semana. El peligro está en lo poco que esto se diferencia de `* 9-17 * * 1-5`, que elimina el paso y se dispara *cada minuto* dentro de esa ventana — 60× la carga. El carácter que separa una programación pulcra de una denegación de servicio accidental tiene dos caracteres de ancho.
+Es decir: **cada 15 minutos, entre las 9 de la mañana y las 5 de la tarde, de lunes a viernes.** Una cadencia razonable para un trabajo de sincronización que debería descansar de noche y los fines de semana. El peligro está en lo poco que esto se diferencia de `* 9-17 * * 1-5`, que elimina el paso y se dispara *cada minuto* dentro de esa ventana — 15× la carga. Lo que separa una programación pulcra de una denegación de servicio accidental tiene tres caracteres de ancho.
 
 ## La trampa del día del mes / día de la semana
 
@@ -87,7 +88,7 @@ También existe `@reboot`, que es especial: se ejecuta una vez cuando arranca cr
 
 Unas cuantas reglas más separan a quienes *creen* que leen cron de quienes realmente lo hacen:
 
-- **Zonas horarias.** El cron clásico se ejecuta en la zona horaria local del sistema, de modo que las transiciones de horario de verano pueden saltarse o repetir un trabajo. Un trabajo de las 02:30 se ejecuta cero veces en la noche en que se adelanta el reloj y dos veces en la noche en que se atrasa. Los sistemas que importan fijan cada vez más sus programaciones a UTC precisamente por esta razón.
+- **Zonas horarias.** El cron clásico se ejecuta en la zona horaria local del sistema, de modo que las transiciones de horario de verano pueden saltarse o repetir un trabajo. Lo que ocurre depende del programa cron. Cuando se atrasa el reloj, [cronie](https://github.com/cronie-crond/cronie/blob/master/src/cron.c), un cron habitual en Linux, ejecuta un trabajo cuyo minuto u hora empieza por `*` en las dos horas repetidas, y un trabajo con hora fija una sola vez. Cuando se adelanta, cronie y [el cron de Debian](https://manpages.debian.org/testing/cron/cron.8.en.html) ejecutan poco después del cambio un trabajo con hora fija de la hora que se saltó. Otros programas cron pueden comportarse de otra forma. Los sistemas que importan fijan cada vez más sus programaciones a UTC precisamente por esta razón.
 - **Numeración del día de la semana.** El domingo es `0`, y `7` también se acepta como domingo en la mayoría de las implementaciones — pero no en todas. Prefiere los nombres de tres letras (`SUN`, `MON`, …) cuando puedas; son inequívocos.
 - **`*/n` no da la vuelta.** `*/40` en el campo de los minutos se dispara en el minuto 0 y el 40, y luego salta al 0 de la hora siguiente. **No** significa "cada 40 minutos" — la cuenta se reinicia cada hora, así que el intervalo real entre el :40 y el siguiente :00 es de solo 20 minutos.
 
@@ -97,6 +98,6 @@ Ninguna de estas reglas es exótica. Son los límites cotidianos que hacen que u
 
 La forma honesta de leer una expresión cron es no fiarte de tu lectura de ella. Descífrala a un texto claro y luego observa las marcas de tiempo reales que producirá a lo largo de las próximas ejecuciones — ahí es donde el bucle de `*/40`, el hueco del horario de verano y el OR del campo de día se revelan de inmediato.
 
-El **Cron Expression Tester** hace exactamente eso en tu navegador: pega cualquier expresión — rangos, pasos, listas, `@macros` y todo lo demás — y obtén una descripción en lenguaje claro junto a las próximas horas de ejecución, sin que nada se suba a ningún sitio. Convierte "creo que esto es cada tarde entre semana" en "estas son las próximas diez veces que se dispara", que es la única lectura que cuenta.
+El **Cron Expression Tester** hace exactamente eso en tu navegador: pega cualquier expresión — rangos, pasos, listas, `@macros` y todo lo demás — y obtén una descripción en lenguaje claro junto a las próximas horas de ejecución, sin que nada se suba a ningún sitio. Convierte "creo que esto es cada tarde entre semana" en "estas son las próximas veces que se dispara", que es la única lectura que cuenta. Omite una hora que un cambio de reloj se salta y te avisa cuando hay un cambio cerca.
 
 [Prueba el Cron Expression Tester →](/cron-expression-tester/)

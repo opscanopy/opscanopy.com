@@ -2,6 +2,7 @@
 title: "When to Use Docker Compose Instead of docker run"
 description: "Which one to reach for, and what actually changes when you switch — default network, restart policy, detached mode — plus Compose back to a run line."
 pubDate: 2026-06-10
+updatedDate: 2027-01-02
 tags: ["docker","docker-compose","containers"]
 relatedTool:
   name: "Docker Run to Compose"
@@ -44,19 +45,22 @@ services:
       - POSTGRES_PASSWORD=secret
       - POSTGRES_DB=app
     restart: unless-stopped
+
+volumes:
+  pgdata:
 ```
 
 ![One container shown in two formats — a single docker run command on the left and a docker-compose.yml service tree on the right — with bidirectional convert arrows](/blog/docker-run-vs-compose-diagram.svg)
 
-Same image, same ports, same named volume, same restart policy. The difference is not what runs — it is whether the definition lives in your shell history or in a file you can commit, review, and run again with one command. Note the quotes around `"5432:5432"`: YAML would otherwise read a bare `5432:5432` as a sexagesimal (base-60) number, which is one of the small bugs hand-conversion loves to introduce.
+Same image, same ports, same named volume, same restart policy. The difference is not what runs — it is whether the definition lives in your shell history or in a file you can commit, review, and run again with one command. Note the quotes around `"5432:5432"`: older YAML readers turn a pair of small numbers such as `22:22` into a base-60 number, so quoting every port is a safe habit.
 
 ## What docker run is good at
 
-`docker run` wins for anything throwaway. You want a one-shot psql client, a quick Redis to poke at, a base image to drop into for debugging — you do not want to author a YAML file for that.
+`docker run` wins for anything throwaway. You want a one-shot psql client, a `redis-cli` for thirty seconds, a base image to drop into for debugging — you do not want to author a YAML file for that.
 
 ```bash
-# poke at a fresh redis for thirty seconds
-docker run --rm -it redis:7-alpine redis-cli
+# talk to a redis on this machine without installing the client (Docker Desktop)
+docker run --rm -it redis:7-alpine redis-cli -h host.docker.internal
 
 # debug inside an image without leaving anything behind
 docker run --rm -it -v "$PWD":/work -w /work ubuntu:24.04 bash
@@ -79,7 +83,7 @@ A Compose file turns a wall of flags into a reviewable document and a single lif
 
 ```bash
 docker compose up -d     # start everything, detached
-docker compose down      # stop and remove everything
+docker compose down      # stop and remove containers and networks
 docker compose logs -f   # tail every service
 ```
 
@@ -92,12 +96,13 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - DATABASE_URL=postgres://db:5432/app
+      - DATABASE_URL=postgres://postgres:change-me@db:5432/app
     depends_on:
       - db
   db:
     image: postgres:16
     environment:
+      - POSTGRES_PASSWORD=change-me   # the image does not start without one
       - POSTGRES_DB=app
 ```
 
@@ -126,7 +131,7 @@ services:
     labels:
       - app=web
     healthcheck:
-      test: "CMD-SHELL redis-cli ping"
+      test: ["CMD-SHELL", "redis-cli ping"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -148,7 +153,7 @@ The healthcheck block expands back into the discrete `--health-*` flags; `mem_li
 
 Once you have decided to migrate, the translation itself is mechanical: every `docker run` flag either has a `docker-compose.yml` key, or it has none and gets dropped with a warning. The full mapping — `-p` to `ports`, `-v` to `volumes`, `--network host` to `network_mode`, the `--health-*` flags to a `healthcheck` block, and the rest — is written out with a worked example in **[How to Convert a docker run Command to docker-compose.yml](/blog/convert-docker-run-to-compose/)**. Read that one when you are holding a specific command; read this one when you are deciding whether to convert it at all.
 
-One migration-level caveat the mapping table cannot express: a converter should not invent a top-level `networks:` section you did not ask for. `--network backend` shows up under the service, exactly as named. If `backend` is a network you created with `docker network create`, you will need to declare it as `external` at the top level yourself — the tool won't guess at infrastructure you didn't write down. That restraint is the point; a converter that hallucinates structure is worse than one that converts only what you gave it.
+One thing the table cannot show: a named network or volume also needs a top-level entry, or Compose refuses the file. The converter adds it. If `backend` already exists because you ran `docker network create`, change that entry to [`external: true`](https://docs.docker.com/reference/compose-file/networks/#external), or Compose will create a second network. The same goes for a volume that already holds your data: without [`external: true`](https://docs.docker.com/reference/compose-file/volumes/#external) Compose puts the project name in front and starts with an empty one.
 
 ## Pitfalls when migrating
 
@@ -192,6 +197,6 @@ Inline values are visible in the file and in `docker inspect`; an `env_file` kee
 
 Doing this by hand is fine for one container. It stops being fine when you are translating a wall of `-p`, `-v`, and `-e` flags under time pressure and a mis-nested list or an unquoted port slips through.
 
-The [Docker Run to Compose converter](/docker-run-to-compose/) does the mechanical part both ways: paste a `docker run` command to get the equivalent `docker-compose.yml` service, or paste a Compose service to rebuild the run line — including ports, volumes, environment, networks, capabilities, resource limits, and healthchecks. It tells you about the flags and keys that genuinely don't map instead of dropping them silently, and it runs entirely in your browser, so commands that name private registries or carry secret-bearing environment variables never leave the tab.
+The [Docker Run to Compose converter](/docker-run-to-compose/) does the mechanical part both ways: paste one `docker run` command (without `sudo` in front) to get the equivalent `docker-compose.yml` service, or paste a Compose service to rebuild the run line — including ports, volumes, environment, networks, capabilities, resource limits, and healthchecks. It tells you about the flags and keys that genuinely don't map instead of dropping them silently, and it runs entirely in your browser, so commands that name private registries or carry secret-bearing environment variables never leave the tab.
 
 Migrate the command, read the warnings, commit the file.

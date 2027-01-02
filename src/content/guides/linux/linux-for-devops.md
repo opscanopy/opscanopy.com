@@ -3714,21 +3714,21 @@ These are the highest-frequency Linux questions asked in DevOps and SRE intervie
 | `more` | Old pager | `more big.txt` |
 | `head` | First N lines | `head -n 20 file` |
 | `tail` | Last N lines | `tail -f -n 100 app.log` |
-| `grep` | Pattern search | `grep -rEn "TODO|FIXME" .` |
-| `egrep / fgrep` | ERE / fixed | `grep -E "a|b"` |
+| `grep` | Pattern search | `grep -rEn "TODO\|FIXME" .` |
+| `egrep / fgrep` | ERE / fixed | `grep -E "a\|b"` |
 | `sed` | Stream editor | `sed -i 's/dev/prod/g' app.conf` |
 | `awk` | Field processor | `awk '{print $1,$9}' access.log` |
 | `cut` | Extract columns | `cut -d: -f1 /etc/passwd` |
 | `sort` | Sort lines | `sort -u -k2,2n` |
-| `uniq` | Dedupe (sorted) | `sort file | uniq -c` |
+| `uniq` | Dedupe (sorted) | `sort file \| uniq -c` |
 | `wc` | Count | `wc -l *.py` |
 | `tr` | Translate chars | `tr 'a-z' 'A-Z'` |
-| `tee` | Write & pass through | `cmd | tee out.log` |
+| `tee` | Write & pass through | `cmd \| tee out.log` |
 | `diff` | Compare | `diff -u a b` |
 | `patch` | Apply diff | `patch -p1 < fix.patch` |
 | `jq` | JSON processor | `jq '.items[].name' data.json` |
 | `yq` | YAML processor | `yq '.services' docker-compose.yml` |
-| `xargs` | Build commands | `find . -name "*.bak" | xargs rm` |
+| `xargs` | Build commands | `find . -name "*.bak" \| xargs rm` |
 
 #### Process
 
@@ -3784,12 +3784,12 @@ These are the highest-frequency Linux questions asked in DevOps and SRE intervie
 | `timedatectl` | Timezone/NTP | `timedatectl set-timezone Asia/Kolkata` |
 | `systemctl` | Service control | `systemctl status nginx` |
 | `journalctl` | Logs | `journalctl -u nginx -f` |
-| `dmesg` | Kernel ring buffer | `dmesg -T | tail -50` |
+| `dmesg` | Kernel ring buffer | `dmesg -T \| tail -50` |
 | `free` | Memory | `free -h` |
 | `vmstat` | Virtual memory stats | `vmstat 1 5` |
 | `iostat` | IO stats | `iostat -xz 1` |
 | `sar` | Historical perf | `sar -u 1 5` |
-| `env` | Env vars | `env | grep PATH` |
+| `env` | Env vars | `env \| grep PATH` |
 | `which / type` | Locate binary | `type -a ls` |
 
 #### Security & Users
@@ -3820,7 +3820,7 @@ These are the highest-frequency Linux questions asked in DevOps and SRE intervie
 | `bzip2 / bunzip2` | bzip2 | `bzip2 file` |
 | `xz / unxz` | xz (best ratio) | `xz -T0 huge.tar` |
 | `zip / unzip` | Zip format | `unzip -d out/ a.zip` |
-| `zcat / zless` | View gzipped | `zcat app.log.gz | grep ERR` |
+| `zcat / zless` | View gzipped | `zcat app.log.gz \| grep ERR` |
 
 #### Permissions
 
@@ -3836,7 +3836,7 @@ These are the highest-frequency Linux questions asked in DevOps and SRE intervie
 | Command | Purpose | Example |
 |---|---|---|
 | `df` | Filesystem usage | `df -hT` |
-| `du` | Directory usage | `du -sh * | sort -h` |
+| `du` | Directory usage | `du -sh * \| sort -h` |
 | `lsblk` | Block devices | `lsblk -f` |
 | `fdisk` | Partition tool | `sudo fdisk -l` |
 | `parted` | GPT partitioning | `parted /dev/sdb print` |
@@ -3853,12 +3853,12 @@ These are the highest-frequency Linux questions asked in DevOps and SRE intervie
 |---|---|---|
 | `man / info` | Manuals | `man 5 crontab` |
 | `tldr` | Practical examples | `tldr tar` |
-| `history` | Shell history | `history | grep ssh` |
+| `history` | Shell history | `history \| grep ssh` |
 | `alias` | Define alias | `alias ll='ls -lah'` |
 | `watch` | Repeat command | `watch -n 2 'df -h'` |
 | `time` | Time a command | `time ./build.sh` |
 | `timeout` | Limit runtime | `timeout 30s ./probe` |
-| `yes` | Repeat string | `yes | apt remove pkg` |
+| `yes` | Repeat string | `yes \| apt remove pkg` |
 | `screen / tmux` | Terminal multiplexer | `tmux new -s work` |
 | `echo / printf` | Print | `printf "%s\n" "$VAR"` |
 | `true / false` | Exit code helpers | `while true; do ...; done` |
@@ -4252,7 +4252,7 @@ cp app.conf{,.bak}            # quick backup -> app.conf, app.conf.bak
 
 | Feature | BRE (grep, sed) | ERE (egrep, grep -E, sed -E, awk) |
 |---|---|---|
-| Alternation | `\|` | `|` |
+| Alternation | <code>&#92;&#124;</code> | `\|` |
 | Grouping | `\( \)` | `( )` |
 | One or more | `\+` | `+` |
 | Zero or one | `\?` | `?` |
@@ -4304,11 +4304,11 @@ Rule of thumb: use `grep -E` (ERE) — fewer backslashes, fewer tears.
 |---|---|---|
 | 1 | Email (pragmatic) | `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}` |
 | 2 | IPv4 address (loose) | `([0-9]{1,3}\.){3}[0-9]{1,3}` |
-| 3 | IPv4 strict (0–255) | `((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)` |
+| 3 | IPv4 strict (0–255) | `((25[0-5]\|2[0-4][0-9]\|[01]?[0-9][0-9]?)\.){3}(25[0-5]\|2[0-4][0-9]\|[01]?[0-9][0-9]?)` |
 | 4 | URL (http/https) | `https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+` |
-| 5 | Date YYYY-MM-DD | `[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])` |
-| 6 | Time HH:MM:SS (24h) | `([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]` |
-| 7 | ISO timestamp | `[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})` |
+| 5 | Date YYYY-MM-DD | `[0-9]{4}-(0[1-9]\|1[0-2])-(0[1-9]\|[12][0-9]\|3[01])` |
+| 6 | Time HH:MM:SS (24h) | `([01][0-9]\|2[0-3]):[0-5][0-9]:[0-5][0-9]` |
+| 7 | ISO timestamp | `[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z\|[+-][0-9]{2}:[0-9]{2})` |
 | 8 | E.164 phone number | `\+[1-9][0-9]{7,14}` |
 | 9 | UUIDv4 | `[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}` |
 | 10 | Nginx access log IP | `^([0-9]{1,3}\.){3}[0-9]{1,3} ` |
@@ -4692,7 +4692,7 @@ telnet host 25                  # legacy, still handy for SMTP debug
 | `ps -eLf` | Include threads (LWP) |
 | `ps -fp 1234` | Full info for PID 1234 |
 | `ps -ef --forest` | ASCII tree view |
-| `ps -eo pid,user,pri,ni,%cpu,%mem,stat,start,cmd --sort=-%mem | head` | Custom top-by-memory |
+| `ps -eo pid,user,pri,ni,%cpu,%mem,stat,start,cmd --sort=-%mem \| head` | Custom top-by-memory |
 
 #### top / htop Keys
 

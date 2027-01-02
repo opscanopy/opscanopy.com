@@ -53,3 +53,20 @@ describe('buildCopyAll', () => {
     expect(text).toContain('255.255.255.0');
   });
 });
+
+describe('a mask on its own', () => {
+  const mask = calculate('255.255.255.0');
+
+  it('shows the prefix and the note, and no link to another tool', () => {
+    const html = resultHtml(mask, { localePrefix: '' });
+    expect(html).toContain('<span class="snc-title__net">/24</span>');
+    expect(html).toContain('Read as the netmask /24');
+    expect(html).not.toContain('snc-xchips');
+    expect(html).not.toContain('#ip=');
+  });
+
+  it('Copy all begins with the prefix', () => {
+    expect(buildCopyAll(mask).split('\n')[0]).toBe('Prefix: /24');
+    expect(buildCopyAll(calculate('10.0.0.0/24')).split('\n')[0]).toBe('Network: 10.0.0.0/24');
+  });
+});

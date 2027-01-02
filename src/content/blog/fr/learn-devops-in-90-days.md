@@ -2,6 +2,7 @@
 title: "Apprendre le DevOps en 90 jours, de développeur à ingénieur"
 description: "Pourquoi nous avons créé Mission: 90 Days DevOps — un parcours gratuit de Linux à Kubernetes, jour par jour, avec des missions d'incident jouables."
 pubDate: 2026-07-12
+updatedDate: 2027-01-02
 tags: ["devops", "career", "learning"]
 lang: fr
 translationOf: "learn-devops-in-90-days"
@@ -14,7 +15,7 @@ relatedTool:
 
 Il y a un moment dont chaque nouvel ingénieur ops se souvient : la première fois que quelque chose casse pour de vrai. Le tutoriel est terminé depuis des semaines, le chemin nominal n'est nulle part en vue, et un pod est bloqué en `CrashLoopBackOff` — ou un job cron s'est arrêté en silence, ou le site entier répond 502. Les tutoriels enseignent des commandes. Les incidents forment des ingénieurs.
 
-C'est pour combler ce fossé que nous avons créé [Mission: 90 Days DevOps](/mission-90/) — un programme gratuit et guidé qui vous mène de votre première commande dans le terminal à l'employabilité en 90 jours, une leçon ciblée par jour, avec une mission d'incident scénarisée à résoudre à la fin de chaque semaine. Les 90 jours et les 10 missions sont tous en ligne dès maintenant. Pas d'inscription, pas de mur d'e-mail, pas de paywall ; votre progression est sauvegardée dans votre propre navigateur. Cet article explique ce que contient le programme, l'ordre choisi et ses raisons, ainsi que les décisions de conception qui le sous-tendent — y compris celles qui impliquent de vrais compromis.
+C'est pour combler ce fossé que nous avons créé [Mission: 90 Days DevOps](/mission-90/) — un programme gratuit et guidé qui vous mène de votre première commande dans le terminal à l'employabilité en 90 jours, une leçon ciblée par jour, avec dix missions d'incident scénarisées à résoudre en chemin. Les 90 jours et les 10 missions sont tous en ligne dès maintenant. Pas d'inscription, pas de mur d'e-mail, pas de paywall ; votre progression est sauvegardée dans votre propre navigateur. Cet article explique ce que contient le programme, l'ordre choisi et ses raisons, ainsi que les décisions de conception qui le sous-tendent — y compris celles qui impliquent de vrais compromis.
 
 ## La règle d'ordonnancement : chaque couche doit vous permettre de déboguer la couche au-dessus
 
@@ -28,7 +29,7 @@ L'ordre du programme découle d'une seule règle : **chaque couche doit vous per
 
 Les 90 jours suivent donc cet ordre : Linux d'abord, les conteneurs ensuite, le cloud en troisième, l'orchestration en quatrième et la préparation à l'emploi en dernier — 45 à 60 minutes par jour, soit environ 80 heures de travail de fond au total. C'est un engagement réel, pas une promesse de « 10 minutes par jour », mais il reste compatible avec un emploi à temps plein, et 90 jours, c'est assez court pour apercevoir la ligne d'arrivée dès le Jour 1.
 
-![Le parcours de 90 jours : cinq phases, des fondamentaux Linux à l'employabilité, avec une mission d'incident qui clôt chaque semaine](/blog/learn-devops-in-90-days-diagram.svg)
+![Le parcours de 90 jours : cinq phases, des fondamentaux Linux à l'employabilité, avec dix missions d'incident en chemin](/blog/learn-devops-in-90-days-diagram.svg)
 
 ## Les cinq phases
 
@@ -38,7 +39,7 @@ Les 90 jours suivent donc cet ordre : Linux d'abord, les conteneurs ensuite, le 
 
 **Phase 3 — AWS (Jours 46–65).** IAM et VPC d'abord — parce que l'essentiel de la confusion sur AWS se résume à « pourquoi ce composant n'arrive-t-il pas à parler à cet autre », et la réponse est presque toujours un security group ou une route de sous-réseau — puis S3, RDS, les load balancers et le monitoring. Le **Projet 2** déploie le même conteneur `linkstash` dans les règles de l'art : ECS Fargate derrière un ALB, avec RDS Postgres réparti sur deux zones de disponibilité.
 
-**Phase 4 — Kubernetes et Terraform (Jours 66–85).** Pods, Services, configuration, probes, ingress et Helm — pratiqués d'abord sur des clusters `kind` locaux, où les erreurs ne coûtent rien — puis Terraform, pour que l'infrastructure devienne du code relisible plutôt que des clics dans la console. Le **Projet 3** est le projet de synthèse : `linkstash` encore, cette fois sur k3s sur une seule instance EC2, provisionnée entièrement par Terraform, empaquetée en chart Helm, servie en vrai TLS par Traefik et cert-manager.
+**Phase 4 — Kubernetes et Terraform (Jours 66–85).** Pods, Services, configuration, probes, ingress et Helm — pratiqués d'abord sur des clusters `kind` locaux, où les erreurs ne coûtent rien — puis Terraform, pour que l'infrastructure devienne du code relisible plutôt que des clics dans la console. Lisez chaque plan avant de l'appliquer : [`# forces replacement`](/fr/blog/terraform-forces-replacement/) signifie qu'une ressource est détruite puis recréée. Le **Projet 3** est le projet de synthèse : `linkstash` encore, cette fois sur k3s sur une seule instance EC2, provisionnée entièrement par Terraform, empaquetée en chart Helm, servie en vrai TLS par Traefik et cert-manager.
 
 **Phase 5 — Prêt pour l'embauche (Jours 86–90).** La partie que toutes les roadmaps sautent : transformer ce travail en embauche. Un CV reconstruit autour des trois projets, un portfolio et un GitHub soignés, les fondamentaux de la gestion d'incident — niveaux de sévérité, postmortems sans blâme, budgets d'erreur — et un entraînement à l'entretien. Chaque jour du programme se termine par trois à cinq questions d'entretien : arrivé au Jour 86, vous en aurez déjà traité plus de 300.
 
@@ -50,11 +51,11 @@ La décision de conception que nous défendrions le plus fermement : le programm
 
 ## Les incidents sont le programme, pas un bonus
 
-Lire de la documentation sur `journalctl` et s'en servir à 0 h 14 pendant une panne sont deux compétences différentes, et une seule des deux est un métier. Les fins de semaine ne sont donc pas des quiz — ce sont des **missions** : des simulations d'incident scénarisées qui s'exécutent dans un terminal, directement dans votre navigateur. Aucune installation, aucun compte cloud, aucun code requis.
+Lire de la documentation sur `journalctl` et s'en servir à 0 h 14 pendant une panne sont deux compétences différentes, et une seule des deux est un métier. Dix des 90 jours sont donc construits autour de **missions** : des simulations d'incident scénarisées qui s'exécutent dans un terminal, directement dans votre navigateur. Aucune installation, aucun compte cloud, aucun code requis.
 
-Vous commencez la première semaine avec *Server Down!* — un serveur web de production est tombé à 2 h du matin et vous devez trouver le processus emballé, le tuer et remettre nginx en service. La dernière semaine, vous affrontez *The Midnight Outage* : un SEV-1 où une seule modification de security group dégénère en échecs de health checks sur le load balancer, en bascule DNS, et en pods de la région de secours incapables de démarrer parce que quelqu'un a supprimé le Secret qu'ils montent. Le correctif doit partir **de l'amont d'abord** — rouvrir le chemin réseau, restaurer le Secret, puis confirmer que le DNS s'est rétabli — dans cet ordre, parce que redémarrer les pods n'a jamais été le problème.
+La première arrive au jour 7, *Server Down!* — un serveur web de production est tombé à 2 h du matin et vous devez trouver le processus emballé, le tuer et remettre nginx en service. Au jour 90, vous affrontez *The Midnight Outage* : un SEV-1 où une seule modification de security group dégénère en échecs de health checks sur le load balancer, en bascule DNS, et en pods de la région de secours incapables de démarrer parce que quelqu'un a supprimé le Secret qu'ils montent. Le correctif doit partir **de l'amont d'abord** — rouvrir le chemin réseau, restaurer le Secret, puis confirmer que le DNS s'est rétabli — dans cet ordre, parce que redémarrer les pods n'a jamais été le problème.
 
-Entre les deux : un mystère DNS, un verrouillage de permissions, une stack de conteneurs en crash-loop, un pipeline de CI cassé, une facture AWS surprise, une table de production supprimée, un cluster Kubernetes en plein chaos et un verrou d'état Terraform périmé. Dix missions, chacune répétant exactement la boucle de diagnostic enseignée par sa semaine.
+Entre les deux : un mystère DNS, un verrouillage de permissions, une stack de conteneurs en crash-loop, un pipeline de CI cassé, une facture AWS surprise, une table de production supprimée, un cluster Kubernetes en plein chaos et un verrou d'état Terraform périmé. Dix missions, chacune répétant la boucle de diagnostic que les jours précédents ont enseignée.
 
 ## Conçu pour ne (presque) rien coûter
 

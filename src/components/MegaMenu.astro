@@ -60,14 +60,14 @@ for (const tool of liveTools) {
         placeholder={t('megamenu.searchPlaceholder', { count: liveTools.length })}
         autocomplete="off"
         spellcheck="false"
-        class="w-full rounded-lg border border-hairline bg-canvas-soft py-2.5 pl-10 pr-4 text-sm text-ink placeholder:text-mute focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30"
+        class="w-full rounded-lg border border-hairline bg-canvas-soft py-2.5 pl-10 pr-10 text-sm text-ink placeholder:text-mute focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30"
         aria-label={t('megamenu.searchLabel')}
       />
       <button
         id="mega-search-clear"
         type="button"
         hidden
-        class="absolute right-3 top-1/2 -translate-y-1/2 text-mute hover:text-ink"
+        class="absolute right-[7px] top-1/2 grid size-6 -translate-y-1/2 place-items-center text-mute hover:text-ink pointer-coarse:-right-[3px] pointer-coarse:size-11"
         aria-label={t('megamenu.clearSearch')}
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -132,7 +132,11 @@ for (const tool of liveTools) {
     </div>
 
     <!-- No results -->
-    <p id="mega-empty" hidden class="py-8 text-center text-sm text-mute">{t('megamenu.emptyPrefix')} "<span id="mega-empty-q"></span>"{t('megamenu.emptySuffix')} <a href={localizeKey('/tools', lang)} class="link-inline">{t('megamenu.browseAll')}</a>.</p>
+    <div id="mega-empty" hidden class="py-8 text-center">
+      <p class="text-sm text-mute">{t('megamenu.emptyPrefix')} "<span id="mega-empty-q"></span>"{t('megamenu.emptySuffix')} <a href={localizeKey('/tools', lang)} class="link-inline">{t('megamenu.browseAll')}</a>.</p>
+      {/* No href and no text until the script fills both from the typed words. */}
+      <p class="mt-3"><a id="mega-site-search" class="link-cta body-sm [overflow-wrap:anywhere]" data-path={localizeKey('/search', lang)} data-label={t('search.wholeSite')}></a></p>
+    </div>
 
     <!-- Footer row -->
     <div class="mt-6 border-t border-hairline pt-4">
@@ -232,6 +236,7 @@ for (const tool of liveTools) {
 
 <script>
 import { TOOL_PREFS_KEY, parseToolPrefs, unpinnedRecentSlugs } from '../lib/tool-prefs/prefs';
+import { siteSearchHref, siteSearchLabel } from '../lib/palette/site-search';
 
 /**
  * Reveal + reorder the "Your tools" shelf from saved prefs. Called on every
@@ -277,6 +282,7 @@ function initMegaMenu() {
   const clearBtn = document.getElementById("mega-search-clear") as HTMLButtonElement | null;
   const empty   = document.getElementById("mega-empty") as HTMLElement | null;
   const emptyQ  = document.getElementById("mega-empty-q") as HTMLElement | null;
+  const siteLink = document.getElementById("mega-site-search") as HTMLAnchorElement | null;
 
   if (!menu || !trigger) return;
   // Idempotency: initMegaMenu() runs both at script parse AND on astro:page-load,
@@ -319,9 +325,10 @@ function initMegaMenu() {
    *   3. Category heading links (data-mega-cat) — one per visible column,
    *      in DOM order (matching column order in the grid)
    *   4. Visible tool links (.mega-tool) — within each column, after its heading
-   *   5. View-all footer link
-   *   6. Learn link (footer strip)
-   *   7. Blog link (footer strip)
+   *   5. The links of the "no tools match" state, when it is shown
+   *   6. View-all footer link
+   *   7. Learn link (footer strip)
+   *   8. Blog link (footer strip)
    */
   function megaFocusables(): HTMLElement[] {
     const items: HTMLElement[] = [];
@@ -368,11 +375,14 @@ function initMegaMenu() {
       });
     });
 
-    // 5. View-all footer link.
+    // 5. "Browse all tools" and the search of the whole site (no match).
+    if (empty && !empty.hidden) items.push(...empty.querySelectorAll<HTMLAnchorElement>("a[href]"));
+
+    // 6. View-all footer link.
     const viewAllLink = menu!.querySelector<HTMLAnchorElement>("[data-mega-viewall]");
     if (viewAllLink) items.push(viewAllLink);
 
-    // 6 & 7. Learn / Blog / Install-app links in the footer strip (a mix of
+    // 7 & 8. Learn / Blog / Install-app links in the footer strip (a mix of
     // <a> and <button>, e.g. the install CTA — hence a generic HTMLElement
     // selector rather than a[data-mega-lb], and a hidden-check since the
     // install button starts hidden until beforeinstallprompt reveals it).
@@ -543,7 +553,8 @@ function initMegaMenu() {
   // ── Search filtering ─────────────────────────────────────────────────────────
   if (search) {
     search.addEventListener("input", () => {
-      const q = search.value.toLowerCase().trim();
+      const raw = search.value.trim();
+      const q = raw.toLowerCase();
       const allTools = menu!.querySelectorAll<HTMLAnchorElement>("a.mega-tool");
       let hiddenCount = 0;
 
@@ -560,8 +571,17 @@ function initMegaMenu() {
       const allHidden = hiddenCount === allTools.length;
       if (empty)  empty.hidden  = !allHidden || !q;
       if (emptyQ) emptyQ.textContent = q;
+      if (siteLink) {
+        siteLink.href = siteSearchHref(siteLink.dataset.path ?? "/search/", raw);
+        siteLink.textContent = siteSearchLabel(siteLink.dataset.label ?? "", raw);
+      }
       if (clearBtn) clearBtn.hidden = q.length === 0;
     });
+    // Enter follows the link when no tool is left to choose.
+    search.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing && empty && !empty.hidden) siteLink?.click();
+    });
+    siteLink?.addEventListener("click", () => closeMenu());
   }
 
   // ── Clear button ─────────────────────────────────────────────────────────────

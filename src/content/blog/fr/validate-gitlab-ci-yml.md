@@ -2,6 +2,7 @@
 title: "Comment valider votre .gitlab-ci.yml avant de pousser"
 description: "Arrêtez de pousser des pipelines cassés. Validez votre .gitlab-ci.yml pour les erreurs YAML et structurelles dans votre navigateur, avant le commit."
 pubDate: 2026-06-11
+updatedDate: 2027-01-02
 tags: ["gitlab-ci","ci-cd","yaml"]
 lang: fr
 translationOf: "validate-gitlab-ci-yml"
@@ -12,9 +13,9 @@ relatedTool:
 
 ![Validateur GitLab CI vérifiant un .gitlab-ci.yml pour les erreurs YAML et de pipeline avant le push](/blog/validate-gitlab-ci-yml-hero.svg)
 
-Vous modifiez une seule ligne dans `.gitlab-ci.yml`, vous poussez, puis vous passez à autre chose. Deux minutes plus tard, le pipeline passe au rouge — non pas parce que le build a planté, mais parce qu'un job pointe vers un `stage` que vous avez renommé la semaine dernière. Vous corrigez la coquille, vous poussez à nouveau, vous attendez encore. C'est la boucle infernale, et la seule façon d'en sortir est de valider `.gitlab-ci.yml` *avant* que le commit ne soit enregistré, pas après que le runner vous l'ait signalé.
+Vous modifiez une seule ligne dans `.gitlab-ci.yml`, vous poussez, puis vous passez à autre chose. Deux minutes plus tard, le pipeline passe au rouge — non pas parce que le build a planté, mais parce qu'un job pointe vers un `stage` que vous avez renommé la semaine dernière. Vous corrigez la coquille, vous poussez à nouveau, vous attendez encore. C'est la boucle infernale, et la seule façon d'en sortir est de valider `.gitlab-ci.yml` *avant* que le commit ne soit enregistré, pas après que GitLab vous l'a signalé.
 
-Le plus frustrant, c'est que GitLab sait déjà que votre configuration est cassée à l'instant même où il l'analyse. Il ne vous le dit simplement qu'une fois que vous avez poussé et brûlé une minute de CI. La solution consiste à exécuter cette même vérification localement, dans le navigateur, avant même de faire `git push`.
+Le plus frustrant, c'est que GitLab sait déjà que votre configuration est cassée à l'instant même où il l'analyse. Il ne vous le dit simplement qu'une fois que vous avez poussé. La solution consiste à exécuter cette même vérification localement, dans le navigateur, avant même de faire `git push`.
 
 ## La boucle « pousser et prier »
 
@@ -24,14 +25,14 @@ Voici la forme du problème. Vous modifiez un job, vous poussez et vous laissez 
 git add .gitlab-ci.yml
 git commit -m "split deploy into staging + prod"
 git push
-# wait for the runner to pick up the pipeline...
+# wait for GitLab to refuse the pipeline...
 # pipeline failed: "chosen stage prod does not exist"
 git commit -am "fix: declare prod stage"
 git push
 # wait again...
 ```
 
-Chaque aller-retour, c'est un commit dont vous ne vouliez pas, un créneau de runner dont vous n'aviez pas besoin et un changement de contexte qui coûte plus cher que la coquille elle-même. Les erreurs qui en sont la cause n'ont presque jamais besoin d'un runner pour être détectées. Elles sont visibles dès l'instant où le YAML est analysé et où le graphe des jobs est résolu — c'est précisément ce que fait un validateur en local.
+Chaque aller-retour, c'est un commit dont vous ne vouliez pas et un changement de contexte qui coûte plus cher que la coquille elle-même. Aucun runner ne démarre même : GitLab [marque le pipeline `yaml invalid`](https://docs.gitlab.com/ci/debugging/#verify-syntax) et ne crée aucun job. Ces erreurs sont visibles dès l'instant où le YAML est analysé et où le graphe des jobs est résolu — c'est précisément ce que fait un validateur en local.
 
 ## Deux types d'erreurs : syntaxe YAML et erreurs structurelles
 
@@ -58,7 +59,7 @@ Un YAML valide ne représente que la moitié du travail. Le [GitLab CI Validator
 
 ## Les erreurs YAML qui piquent : indentation, tabulations, clés en double
 
-Le YAML est sensible aux espaces, et une configuration CI est exactement le genre de structure imbriquée où cela pose problème. Le message d'erreur GitLab classique — `did not find expected key` — correspond presque toujours à l'une de ces situations.
+Le YAML est sensible aux espaces, et une configuration CI est exactement le genre de structure imbriquée où cela pose problème. Le message d'erreur GitLab classique — `did not find expected key` — correspond presque toujours à l'une de ces situations. Sa voisine, [`mapping values are not allowed in this context`](/fr/blog/yaml-mapping-values-are-not-allowed/), signale souvent un deux-points sans guillemets.
 
 ```yaml
 test:
@@ -68,7 +69,7 @@ test:
 
 variables:
   DEPLOY_ENV: staging
-  DEPLOY_ENV: prod       # duplicate key — the first value is silently lost
+  DEPLOY_ENV: prod       # duplicate key — one value is lost, and the validator reports it
 
 deploy:
   script: &deploy_steps  # anchor defined...
@@ -81,11 +82,11 @@ Un validateur dans le navigateur analyse le fichier avec un véritable lecteur Y
 
 ## Les erreurs structurelles que GitLab détecte trop tard : stages non définis, jobs sans script, needs/extends erronés
 
-Ce sont celles qui vous font attendre un runner pour finalement vous annoncer que le pipeline n'a jamais démarré. Ce sont la vraie raison de valider la CI GitLab avant de pousser. Le validateur modélise les règles de la [référence des mots-clés `.gitlab-ci.yml`](/gitlab-ci-validator/) de GitLab et signale chacune d'elles avec le job fautif, la ligne et la correction.
+Ce sont celles qui vous font pousser pour finalement vous annoncer que le pipeline n'a jamais démarré. Ce sont la vraie raison de valider la CI GitLab avant de pousser. Le validateur modélise les règles de la [référence des mots-clés `.gitlab-ci.yml`](/gitlab-ci-validator/) de GitLab et signale chacune d'elles avec le job fautif, la ligne et la correction.
 
 ![Le déroulé d'un pipeline de validation : coller le .gitlab-ci.yml, analyser le YAML, exécuter les contrôles structurels, puis afficher « valide » ou une liste d'erreurs](/blog/validate-gitlab-ci-yml-diagram.svg)
 
-**Un job sans surface exécutable.** Chaque job visible doit *faire* quelque chose : exécuter des commandes avec `script:` (ou le plus récent `run:`), déclencher un pipeline en aval avec `trigger:`, ou hériter de l'un d'eux via `extends:`. Un job qui n'en a aucun est rejeté avec le familier « job config should implement a script: or a trigger: keyword ».
+**Un job sans surface exécutable.** Chaque job visible doit *faire* quelque chose : exécuter des commandes avec `script:` (ou le plus récent `run:`), déclencher un pipeline en aval avec `trigger:`, ou hériter de l'un d'eux via `extends:`. Un job qui n'en a aucun est rejeté avec le familier « [config should implement the script:, run:, or trigger: keyword](https://gitlab.com/gitlab-org/gitlab/-/blob/master/lib/gitlab/ci/config/entry/jobs.rb) ».
 
 ```yaml
 # ERROR — empty-job defines no script, run, trigger, or extends
@@ -96,7 +97,7 @@ empty-job:
 
 Notez qu'un `script: []` ou `script: ""` *vide* compte également comme absent — le validateur ne considère comme une véritable surface exécutable qu'une chaîne ou une liste de commandes non vide, exactement comme le fait GitLab.
 
-**Un stage qui n'est pas déclaré.** Si le `stage:` d'un job ne figure pas dans votre liste `stages:` (ni dans l'un des cinq stages par défaut : `.pre`, `build`, `test`, `deploy`, `.post`), GitLab ne sait pas à quel moment l'exécuter.
+**Un stage qui n'est pas déclaré.** Si le `stage:` d'un job ne figure pas dans votre liste `stages:` ([`.pre` et `.post` sont toujours permis](https://docs.gitlab.com/ci/yaml/#stages)), GitLab ne sait pas à quel moment l'exécuter. Sans liste de votre part, les stages sont `.pre`, `build`, `test`, `deploy` et `.post`.
 
 ```yaml
 stages:
@@ -110,7 +111,7 @@ release-job:
 
 Il existe une variante subtile que le validateur détecte aussi : un job qui *omet* `stage:` se rattache par défaut au stage `test` implicite. Si vous avez déclaré une liste `stages:` personnalisée qui n'inclut pas `test`, ce job pointe désormais vers un stage que vous n'avez jamais déclaré — et GitLab échoue avec « chosen stage test does not exist ».
 
-**`needs` / `dependencies` / `extends` pointant vers un job inexistant.** Chaque nom figurant dans `needs:`, `dependencies:` ou `extends:` doit correspondre à un véritable job, ou à un `.template` masqué, dans le même fichier.
+**`needs` / `dependencies` / `extends` pointant vers un job inexistant.** Chaque nom figurant dans `needs:`, `dependencies:` ou `extends:` doit correspondre à un véritable job, ou à un `.template` masqué, dans le même fichier ou dans un fichier qu'il [inclut](https://docs.gitlab.com/ci/yaml/#include).
 
 ```yaml
 test:
@@ -121,9 +122,9 @@ test:
   script: make test
 ```
 
-Le validateur construit l'ensemble de tous les identifiants de jobs et de tous les `.template`, puis vérifie chaque référence par rapport à cet ensemble. Renommez un template en oubliant de mettre à jour un `extends:`, et il vous indique quel job est cassé avant que le runner ne le fasse.
+Le validateur construit l'ensemble de tous les identifiants de jobs et de tous les `.template`, puis vérifie chaque référence par rapport à cet ensemble. Renommez un template en oubliant de mettre à jour un `extends:`, et il vous indique quel job est cassé avant que GitLab ne le fasse.
 
-**Un `when:` invalide ou un `rules:` qui n'est pas une liste.** Le mot-clé `when:` n'accepte que `on_success`, `on_failure`, `always`, `manual`, `delayed` ou `never`. Et `rules:` doit être une *liste* YAML d'objets de règle — un simple mapping est une erreur courante qui modifie silencieusement le moment où un job s'exécute.
+**Un `when:` invalide ou un `rules:` qui n'est pas une liste.** Le mot-clé `when:` n'accepte que `on_success`, `on_failure`, `always`, `manual`, `delayed` ou `never`. Et `rules:` doit être une *liste* YAML d'objets de règle — un simple mapping est une erreur courante, et GitLab le rejette, car [`rules` accepte un tableau de règles](https://docs.gitlab.com/ci/yaml/#rules).
 
 ```yaml
 deploy:
@@ -138,19 +139,19 @@ Il fait également remonter des conseils de moindre gravité : les anciens `only
 
 ## Valider avant de pousser : le CI Lint de GitLab vs un validateur dans le navigateur
 
-GitLab fournit son propre vérificateur — CI Lint, à l'intérieur de l'éditeur de pipeline. Il fait autorité : il résout les fichiers `include:` et les variables CI/CD au niveau du projet, que les outils côté client ne peuvent pas voir. Mais cela a un coût : il nécessite un projet et une connexion. Vous ne pouvez pas linter un extrait issu d'une revue de code, une configuration que vous rédigez hors ligne, ou un pipeline propriétaire que vous préférez ne pas coller dans un formulaire hébergé.
+GitLab fournit son propre vérificateur — CI Lint, à l'intérieur de l'éditeur de pipeline. Depuis un terminal, [`glab ci lint`](https://docs.gitlab.com/cli/ci/lint/) effectue la même vérification, et il lui faut aussi un projet. CI Lint fait autorité : il résout les fichiers `include:` et les variables CI/CD au niveau du projet, que les outils côté client ne peuvent pas voir. Mais cela a un coût : il nécessite un projet et une connexion. Vous ne pouvez pas linter un extrait issu d'une revue de code, une configuration que vous rédigez hors ligne, ou un pipeline propriétaire que vous préférez ne pas coller dans un formulaire hébergé.
 
 Alors que vérifie réellement un validateur dans le navigateur ? D'après le moteur, le déroulé est déterministe et entièrement local :
 
 1. **Analyse du YAML.** Tout échec renvoie une unique erreur référencée par ligne et s'arrête — aucun résultat structurel sur un document inanalysable.
 2. **Découpage du niveau supérieur** entre les mots-clés globaux (`stages`, `default`, `variables`, `image`, `services`…), les jobs visibles et les `.templates` masqués.
-3. **Résolution des stages** — votre liste `stages:` déclarée, ou les cinq stages par défaut — pour constituer l'ensemble par rapport auquel le `stage:` de chaque job est vérifié.
+3. **Résolution des stages** — votre liste `stages:` déclarée, ou les cinq stages par défaut si vous n'en avez pas — pour constituer l'ensemble par rapport auquel le `stage:` de chaque job est vérifié.
 4. **Vérification de chaque job** : présence d'une surface exécutable, stage connu, cibles `needs`/`extends`/`dependencies` réelles, `when:` valide, `rules:` sous forme de liste, et formes `image`/`services` cohérentes.
 5. **Classement par gravité** — les erreurs d'abord, puis les avertissements, puis les informations — chacun avec la ligne et une remédiation concrète. Il ne lève jamais d'exception ; un échec d'analyse est signalé, pas planté.
 
-Pour être honnête : un résultat propre dans le navigateur offre une forte confiance avant le push sur le plan de *la structure et de la syntaxe*. Il détecte toute la catégorie d'erreurs qui font échouer un pipeline avant même qu'un job ne s'exécute. Pour une certitude absolue sur une configuration qui utilise `include:` ou des variables de projet, confirmez avec le CI Lint de GitLab une fois que vous avez poussé sur un projet — mais servez-vous de la passe dans le navigateur pour faire en sorte que ce push compte.
+Pour être honnête : un résultat propre dans le navigateur offre une forte confiance avant le push sur le plan de *la structure et de la syntaxe*. Il détecte les erreurs les plus courantes qui font échouer un pipeline avant même qu'un job ne s'exécute. Pour une certitude absolue sur une configuration qui utilise `include:` ou des variables de projet, confirmez avec le CI Lint de GitLab une fois que vous avez poussé sur un projet — mais servez-vous de la passe dans le navigateur pour faire en sorte que ce push compte.
 
-Si vous utilisez aussi GitHub Actions, la même idée s'applique : le [GitHub Actions Validator](/github-actions-validator/) repère les problèmes YAML et de sécurité dans vos fichiers de workflow, et le [GitHub Actions Expression Tester](/github-actions-expression-tester/) évalue ces expressions `${{ … }}` avant que vous ne poussiez.
+Si vous utilisez aussi GitHub Actions, la même idée s'applique : le [GitHub Actions Validator](/github-actions-validator/) repère les problèmes YAML et [de sécurité](/fr/blog/github-actions-security-misconfigurations/) dans vos fichiers de workflow, et le [GitHub Actions Expression Tester](/github-actions-expression-tester/) évalue ces expressions `${{ … }}` avant que vous ne poussiez.
 
 ## Intégrez-le à votre workflow
 
@@ -169,6 +170,8 @@ if git diff --cached --name-only | grep -q '^\.gitlab-ci\.yml$'; then
 fi
 ```
 
+Ce hook simple rejette les fichiers qui utilisent le tag [`!reference`](https://docs.gitlab.com/ci/yaml/yaml_optimization/#reference-tags) propre à GitLab. Si c'est le cas du vôtre, appelez plutôt `glab ci lint`.
+
 Une analyse YAML locale détecte instantanément la catégorie indentation-et-tabulations. Pour la catégorie structurelle — stages non définis, `needs` cassés, jobs sans script — collez le fichier dans le validateur du navigateur avant de pousser. Les deux ensemble couvrent les deux catégories d'erreurs de la deuxième section, et aucun n'a besoin d'un runner.
 
 ```bash
@@ -181,6 +184,6 @@ $ git push                        # green on the first try
 
 ## Validez-le maintenant
 
-La prochaine fois que vous toucherez à `.gitlab-ci.yml`, ne laissez pas le runner être le premier à le lire. Collez le fichier dans le [GitLab CI Validator](/gitlab-ci-validator/) et vous obtiendrez les erreurs YAML et les erreurs structurelles — stages non définis, jobs sans script, `needs`/`extends` cassés, `when:` invalide — en une seule passe, avec la ligne et la correction pour chacune. Tout s'exécute entièrement dans votre navigateur : aucun projet, aucune connexion et rien n'est téléversé, l'outil est donc sûr pour les pipelines internes.
+La prochaine fois que vous toucherez à `.gitlab-ci.yml`, vérifiez-le avant de pousser. Collez le fichier dans le [GitLab CI Validator](/gitlab-ci-validator/) et vous obtiendrez les erreurs YAML et les erreurs structurelles — stages non définis, jobs sans script, `needs`/`extends` cassés, `when:` invalide — en une seule passe, avec la ligne et la correction pour chacune. Tout s'exécute entièrement dans votre navigateur : aucun projet, aucune connexion et rien n'est téléversé, l'outil est donc sûr pour les pipelines internes.
 
 Si vous avez déjà poussé une modification de CI en espérant qu'elle fonctionne, c'est l'étape qui vous manquait.

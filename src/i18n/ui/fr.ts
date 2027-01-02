@@ -73,6 +73,10 @@ const fr: Partial<UiDict> = {
   'crosslinks.postsHeading': 'En savoir plus',
   'crosslinks.learnNewTo': 'Vous débutez avec {track} ?',
   'crosslinks.learnCta': 'Lire le guide {track}',
+  // {github} and {email} are replaced by the two links below.
+  'crosslinks.report': 'Résultat incorrect ? Dites-le-nous {github} ou {email}.',
+  'crosslinks.reportGithub': 'sur GitHub',
+  'crosslinks.reportEmail': 'par e-mail',
 
   // Palette de commandes (Ctrl/⌘+K)
   'palette.dialogLabel': 'Palette de commandes',
@@ -213,6 +217,7 @@ const fr: Partial<UiDict> = {
   'search.inputLabel': 'Rechercher sur le site',
   'search.placeholder': 'subnet, cron, docker compose…',
   'search.hint': 'Les résultats se mettent à jour au fur et à mesure — appuyez sur Entrée pour lancer la recherche immédiatement.',
+  'search.wholeSite': 'Rechercher « {query} » sur tout le site',
   'search.initialEmptyPrefix': 'Tapez pour rechercher des outils, guides et articles de blog — essayez',
   'search.exampleOr': 'ou',
   'search.noscriptPrefix': 'La recherche fonctionne entièrement dans votre navigateur — activez JavaScript pour l’utiliser, ou',

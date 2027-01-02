@@ -12,6 +12,7 @@
  * click, so no locale prefix is needed at build time.
  */
 import { escapeHtml } from '../escape-html';
+import { mustNotStore } from './guard';
 import type { Base64Result } from './types';
 
 export const ALERT_SVG =
@@ -29,6 +30,7 @@ export const EMPTY_HTML =
 const JWT_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/;
 
 export function chainsHtml(rawInput: string): string {
+  if (mustNotStore('encode', rawInput)) return '';
   const trimmed = rawInput.trim();
   const chips: string[] = [];
   if (JWT_SHAPE.test(trimmed)) {
@@ -77,6 +79,7 @@ export function resultHtml(result: Base64Result, rawInput: string): string {
     `<pre class="${bodyCls}"><code>${escapeHtml(bodyText)}</code></pre>` +
     meta +
     '</div>' +
+    (result.strictError ? `<p class="b64-strict">${escapeHtml(result.strictError)}</p>` : '') +
     chainsHtml(rawInput)
   );
 }

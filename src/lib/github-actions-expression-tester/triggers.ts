@@ -27,6 +27,7 @@ import type {
 import { parse, type Expr } from './expr-parser';
 import { evaluateAst } from './expr-eval';
 import { analyzeIfCondition, extractExpressionBody } from './if-footgun';
+import { conditionRefusal } from './condition';
 import { matchList } from './glob';
 import { truthy } from './values';
 import { GHA_SEMANTICS_VERSION } from './conformance';
@@ -97,10 +98,14 @@ export function simulateTriggers(workflowYaml: string, event: SimEvent): Simulat
   const eventKey = event.event === 'tag' ? 'push' : event.event;
 
   // ── workflow-level on: evaluation ──────────────────────────────────────────
-  const wf = evaluateWorkflowTrigger(onMap, eventKey, isTag, event);
+  const jobsObj = isObject(doc.jobs) ? (doc.jobs as Record<string, unknown>) : {};
+  // One broken job if: makes the whole file invalid, whatever the event is.
+  const refused = refusedJob(jobsObj);
+  const wf: WfResult = refused
+    ? { triggered: false, reason: refused, trace: [] }
+    : evaluateWorkflowTrigger(onMap, eventKey, isTag, event);
 
   // ── per-job decisions ──────────────────────────────────────────────────────
-  const jobsObj = isObject(doc.jobs) ? (doc.jobs as Record<string, unknown>) : {};
   const autoCtx = buildEventContext(eventKey, isTag, event);
   // Evaluated in DEPENDENCY order (so a job's if: can read needs.<dep>.result),
   // emitted in DECLARATION order (so the results table matches the YAML).
@@ -112,7 +117,7 @@ export function simulateTriggers(workflowYaml: string, event: SimEvent): Simulat
       byId.set(jobId, {
         jobId,
         decision: 'not-evaluated',
-        reason: 'Workflow not triggered by this event.',
+        reason: refused ? 'GitHub refuses the workflow, so no job starts.' : 'Workflow not triggered by this event.',
         trace: wf.trace,
       });
       continue;
@@ -203,6 +208,16 @@ export function simulateTriggers(workflowYaml: string, event: SimEvent): Simulat
     warnings,
     semanticsVersion: GHA_SEMANTICS_VERSION,
   };
+}
+
+/** Why GitHub refuses the file because of a job `if:`, or undefined. */
+function refusedJob(jobsObj: Record<string, unknown>): string | undefined {
+  for (const [jobId, job] of Object.entries(jobsObj)) {
+    if (!isObject(job) || job.if === undefined || job.if === null) continue;
+    const refusal = conditionRefusal(String(job.if));
+    if (refusal) return `GitHub refuses this workflow: the if: of job "${jobId}" is not a valid expression. ${refusal}`;
+  }
+  return undefined;
 }
 
 /* ── workflow-level evaluation ─────────────────────────────────────────────── */

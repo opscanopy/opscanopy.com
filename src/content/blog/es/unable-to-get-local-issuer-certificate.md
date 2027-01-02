@@ -2,6 +2,7 @@
 title: "Unable to get local issuer certificate: curl, git, npm y pip"
 description: "Por qué curl, git, npm y pip muestran unable to get local issuer certificate, qué almacén de confianza lee cada uno y cómo añadir una CA sin reemplazarlo."
 pubDate: 2026-09-26
+updatedDate: 2027-01-02
 tags: ["security", "tls", "certificates", "debugging"]
 lang: es
 translationOf: "unable-to-get-local-issuer-certificate"
@@ -45,7 +46,7 @@ Conviene reconocer a sus vecinos en el [x509_txt.c](https://github.com/openssl/o
 21  unable to verify the first certificate
 ```
 
-Un proxy que además envía su propia raíz produce el 19 en lugar del 20. El mecanismo detrás de todos ellos es el recorrido de la cadena que se explica en [x509: certificate signed by unknown authority](/blog/x509-certificate-signed-by-unknown-authority/), que es la forma en que Go expresa el mismo fallo.
+Un proxy que además envía su propia raíz produce el 19 en lugar del 20. El mecanismo detrás de todos ellos es el recorrido de la cadena que se explica en [x509: certificate signed by unknown authority](/blog/x509-certificate-signed-by-unknown-authority/), que es la forma en que Go expresa el mismo fallo. El error 62, [`hostname mismatch`](/es/blog/certificate-name-mismatch/) (el nombre de host no coincide), es otro fallo: la cadena está bien, el nombre no.
 
 ## ¿Por qué la misma URL falla en un cliente y funciona en otro?
 

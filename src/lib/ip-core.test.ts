@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseIPv4, ipv4ToString, parseCidr, parseIPv6, ipv6Compress, relate, classifyIPv4, classifyIPv6,
   ipv6Expand, ipv6Groups, rangeToCidrs, maskForPrefix, fullMask, detectVersion,
-  parseAddr, formatAddr, networkAddr, lastAddr, cidrRange, addrCount, classify,
+  parseAddr, formatAddr, networkAddr, lastAddr, cidrRange, addrCount, classify, classifyCidr,
   ipv4ToBinary, BITS } from './ip-core';
 
 /**
@@ -367,4 +367,57 @@ describe('ipv4ToBinary / BITS', () => {
     expect(BITS[4]).toBe(32);
     expect(BITS[6]).toBe(128);
   });
+});
+
+describe('SHARED-2: address types from the IANA special-purpose registries', () => {
+  const c = (s: string) => {
+    const version = s.includes(':') ? 6 : 4;
+    return classify(version, parseAddr(version, s)!);
+  };
+  it.each([
+    ['3fff::1', /documentation.*RFC 9637/i],
+    ['3fff:fff:ffff::1', /documentation/i],
+    ['2001::1', /teredo.*RFC 4380/i],
+    ['64:ff9b:1::1', /local-use.*RFC 8215/i],
+    ['64:ff9b::808:808', /NAT64 well-known.*RFC 6052/],
+    ['192.0.0.1', /protocol assignments.*RFC 6890/i],
+    ['100::1', /discard.*RFC 6666/i],
+  ])('%s', (addr, label) => expect(c(addr)).toMatch(label));
+
+  it.each([
+    ['3fff:1000::1', 'Global unicast (2000::/3)'],
+    ['2001:1::1', 'Global unicast (2000::/3)'],
+    ['2001:db8::1', 'Documentation (2001:db8::/32)'],
+    ['64:ff9b:0:1::1', 'Reserved / special-purpose'],
+    ['64:ff9b:2::1', 'Reserved / special-purpose'],
+    ['100:0:0:1::1', 'Reserved / special-purpose'],
+    ['192.0.1.1', 'Public / global unicast'],
+  ])('%s lies just outside', (addr, label) => expect(c(addr)).toBe(label));
+});
+
+describe('SHARED-1: classifyCidr names a type only when the whole block has it', () => {
+  const MIXED = 'Mixed: more than one address type';
+  const c = (s: string) => classifyCidr(parseCidr(s)!);
+
+  it.each([
+    '10.0.0.0/7', '192.168.0.0/15', '172.16.0.0/11', '0.0.0.0/0', '128.0.0.0/1', '192.0.0.0/16',
+    '::/0', 'fc00::/6', '::/127', '::/8',
+  ])('%s is mixed', (cidr) => expect(c(cidr)).toBe(MIXED));
+
+  it.each([
+    ['10.0.0.0/8', 'Private (RFC 1918)'],
+    ['172.16.0.0/12', 'Private (RFC 1918)'],
+    ['192.168.0.0/16', 'Private (RFC 1918)'],
+    ['192.168.1.77/24', 'Private (RFC 1918)'],
+    ['100.64.0.0/10', 'Carrier-grade NAT (RFC 6598)'],
+    ['8.0.0.0/7', 'Public / global unicast'],
+    ['224.0.0.0/4', 'Multicast (224.0.0.0/4)'],
+    ['240.0.0.0/4', 'Reserved (240.0.0.0/4)'],
+    ['255.255.255.255/32', 'Limited broadcast (255.255.255.255)'],
+    ['fc00::/7', 'Unique local — ULA (fc00::/7)'],
+    ['2001:db8::/32', 'Documentation (2001:db8::/32)'],
+    ['2000::/3', 'Global unicast (2000::/3)'],
+    ['2a00::/12', 'Global unicast (2000::/3)'],
+    ['::1/128', 'Loopback (::1)'],
+  ])('%s keeps its label', (cidr, label) => expect(c(cidr)).toBe(label));
 });

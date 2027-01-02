@@ -17,6 +17,7 @@ import {
   type Cidr,
   type IpVersion,
 } from '../ip-core';
+import { readIpLines } from '../ip-lines';
 import type { SplitAllocation, SplitResult, SplitSubnet } from './types';
 
 const ERR_PARENT = 'Enter a valid parent CIDR, e.g. 10.0.0.0/24 or 2001:db8::/48.';
@@ -41,10 +42,7 @@ export function split(parent: string, allocated: string, newPrefix: number | nul
   const parentTitle = `${formatAddr(version, parentNet.addr)}/${parentNet.prefix}`;
 
   // ── Parse allocation lines ────────────────────────────────────────────────
-  const lines = (allocated ?? '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0 && !l.startsWith('#'));
+  const lines = readIpLines(allocated ?? '');
 
   const allocations: SplitAllocation[] = [];
   const clamped: [bigint, bigint][] = []; // in-parent ranges, clamped to the parent

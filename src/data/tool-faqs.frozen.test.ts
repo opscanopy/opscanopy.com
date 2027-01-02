@@ -22,6 +22,8 @@ import {
 } from '../lib/grafana-dashboard-validator/engine';
 import { JQ_RUN_TIMEOUT_MS } from '../lib/jq-playground/engine';
 import { RULE_SEVERITY } from '../lib/grafana-dashboard-validator/rules';
+import { CURL_ACCEPTS_LINE } from '../lib/cert-chain/client-messages';
+import { estimate, OVERHEAD_GIB } from '../lib/llm-vram-calculator/engine';
 import { GRAFANA_RULES_VERSION, KNOWN_SCHEMA_VERSION, RULE_IDS } from '../lib/grafana-dashboard-validator/types';
 
 const joined = (slug: string, lang: (typeof LOCALES)[number]) => toolFaqs(slug, lang).map((f) => f.a).join('\n');
@@ -73,6 +75,28 @@ describe('jq-playground FAQ quotes the worker timeout', () => {
   for (const lang of LOCALES) {
     it(`${lang}: names the ${JQ_RUN_TIMEOUT_MS / 1000}-second stop, not a tab freeze`, () => {
       expect(joined('jq-playground', lang)).toMatch(new RegExp(`\\b${JQ_RUN_TIMEOUT_MS / 1000} (seconds|Sekunden|segundos|secondes)`));
+    });
+  }
+});
+
+describe('llm-vram-calculator FAQ example matches the calculator', () => {
+  const r = estimate({ params: 8, quant: 'q4_k_m', context: 8192, preset: 'llama-3-1-8b' });
+  const decimal = (n: number, lang: string) => (lang === 'en' ? String(n) : String(n).replace('.', ','));
+  for (const lang of LOCALES) {
+    it(`${lang}: quotes the total and the runtime share of Llama 3.1 8B at 8,192 tokens`, () => {
+      const total = Math.round(Number(r.totalGiB.toFixed(2)) * 10) / 10;
+      const answer = toolFaqs('llm-vram-calculator', lang).at(-1)!.a;
+      expect(answer).toContain(`${decimal(total, lang)} GiB`);
+      expect(answer).toContain(`${decimal(OVERHEAD_GIB, lang)} GiB`);
+    });
+  }
+});
+
+describe('certificate-decoder FAQ names the curl version the tool names', () => {
+  const version = CURL_ACCEPTS_LINE.match(/\d+\.\d+\.\d+/)?.[0] ?? 'no version in CURL_ACCEPTS_LINE';
+  for (const lang of LOCALES) {
+    it(`${lang}: curl ignores the CN since ${version}`, () => {
+      expect(joined('certificate-decoder', lang)).toContain(version);
     });
   }
 });

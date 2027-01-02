@@ -237,10 +237,12 @@ function parsePlanLine(line: string, diagnostics: Diagnostic[]): ReportedTotals 
     forget: null,
     unmodeled: [],
   };
-  const pairs = line.matchAll(/(\d+) to ([a-z][a-z_-]*)/g);
+  // The tail is optional so that a run of digits is always consumed whole.
+  const pairs = line.matchAll(/(\d+)(?: to ([a-z][a-z_-]*))?/g);
   for (const pair of pairs) {
     const digits = pair[1];
     const key = pair[2];
+    if (key === undefined) continue;
     // Beyond 15 digits a JS number is no longer exact, and printing an
     // approximation as though it were Terraform's own figure is the one mistake
     // this tool must never make.
@@ -248,7 +250,7 @@ function parsePlanLine(line: string, diagnostics: Diagnostic[]): ReportedTotals 
       diagnostics.push({
         severity: 'info',
         message:
-          `Terraform's "Plan:" line reports "${digits} to ${key}", which is too large to be a ` +
+          `Terraform's "Plan:" line reports "${digits.length > 40 ? `${digits.slice(0, 40)}…` : digits} to ${key}", which is too large to be a ` +
           'real resource count, so it was ignored rather than rounded.',
       });
       continue;
@@ -414,11 +416,13 @@ export function parsePlanText(text: string, maxChanges: number): TextParseResult
       if (
         current !== null &&
         !sawSymbolLine &&
-        current.actionReason === null &&
         body.startsWith('(') &&
         body.endsWith(')')
       ) {
-        current.actionReason = body.slice(1, -1);
+        // An import that comes together with an update or a replacement has no
+        // header of its own, only this note, and the "Plan:" line counts both.
+        if (body.startsWith('(imported from ') || body === '(will be imported first)') current.imported = true;
+        current.actionReason ??= body.slice(1, -1);
       }
       continue;
     }

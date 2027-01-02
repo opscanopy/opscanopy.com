@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { MIXED_ADDRESS_TYPES } from '../ip-core';
 import { calculate } from './engine';
 import { examples } from './examples';
 import type { SubnetResult, SubnetStat, SubnetRow } from './types';
@@ -496,5 +497,113 @@ describe('leading-zero octets', () => {
     const r = calculate('192.168.001.010/24');
     expect(r.valid).toBe(false);
     expect(r.error).toMatch(/Octet "001" has a leading zero/);
+  });
+});
+
+const addressType = (input: string) => row(calculate(input), 'Details', 'Address type').value;
+
+describe('address type of a whole block', () => {
+  it.each([
+    '10.0.0.0/7', '192.168.0.0/15', '172.16.0.0/11', '0.0.0.0/0', '::/0', 'fc00::/6',
+  ])('%s holds more than one type', (input) => {
+    expect(addressType(input)).toBe(MIXED_ADDRESS_TYPES);
+  });
+
+  it.each([
+    ['10.0.0.0/8', /^Private/],
+    ['192.168.1.77/24', /^Private/],
+    ['8.8.8.0/24', /^Public/],
+    ['fd00::/8', /^Unique local/],
+    ['3fff::1', /documentation/i],
+    ['2001::1', /teredo/i],
+    ['64:ff9b:1::1', /RFC 8215|local-use/i],
+    ['192.0.0.1', /protocol assignments/i],
+    ['100::1', /discard/i],
+  ])('%s keeps its one type', (input, want) => {
+    expect(addressType(input)).toMatch(want);
+  });
+});
+
+describe('an address with a port', () => {
+  it.each([
+    ['10.0.0.5:8080', '10.0.0.5'],
+    ['10.0.0.5:8080/24', '10.0.0.5'],
+    ['10.0.0.5:8080 255.255.255.0', '10.0.0.5'],
+    ['[2001:db8::1]:443', '2001:db8::1'],
+  ])('%s: the error names the port', (input, address) => {
+    expect(calculate(input).error).toBe(`This is an address with a port. Remove the port: ${address}`);
+  });
+});
+
+// Contiguous masks: RFC 4632, 5.1. 240.0.0.0 and up are reserved (RFC 1112, 4).
+describe('a mask on its own', () => {
+  it('255.255.255.0 is read as /24', () => {
+    const r = calculate('255.255.255.0');
+    expect(r).toMatchObject({
+      valid: true,
+      version: 4,
+      maskOnly: true,
+      title: '/24',
+      normalized: '255.255.255.0',
+      summary: '/24 — 254 usable hosts',
+      note:
+        'Read as the netmask /24, because 255.255.255.0 is a mask and not a host address. ' +
+        'Type an address in front of it to see the network, like 10.0.0.0/24. ' +
+        'If you mean this single address, type 255.255.255.0/32.',
+    });
+    expect(r.stats.map((s) => [s.label, s.value])).toEqual([['Usable hosts', '254'], ['Total addresses', '256']]);
+    expect(r.groups.map((g) => g.heading)).toEqual(['Masks']);
+    expect(r.groups[0].rows.map((x) => [x.label, x.value])).toEqual([
+      ['Netmask', '255.255.255.0'],
+      ['Wildcard mask', '0.0.0.255'],
+      ['Netmask (binary)', '11111111.11111111.11111111.00000000'],
+    ]);
+  });
+
+  it.each([
+    ['255.255.255.128', '/25', '/25 — 126 usable hosts', '126', '128'],
+    ['255.255.255.254', '/31', '/31 — 2 usable hosts (RFC 3021)', '2', '2'],
+    ['255.0.0.0', '/8', '/8 — 16777214 usable hosts', '16777214', '16777216'],
+  ])('%s', (input, title, summary, usable, total) => {
+    const r = calculate(input);
+    expect([r.title, r.summary, ...r.stats.map((s) => s.value)]).toEqual([title, summary, usable, total]);
+  });
+
+  it.each([
+    '255.255.255.255', '0.0.0.0', '128.0.0.0', '240.0.0.0', '254.0.0.0', '192.0.2.7', '0.0.0.5',
+    '127.255.255.255', '63.255.255.255', '1.255.255.255',
+  ])('%s is one address, as before', (input) => {
+    const r = calculate(input);
+    expect(r.maskOnly).toBeUndefined();
+    expect([r.title, r.normalized, r.summary]).toEqual([`${input}/32`, `${input}/32`, '/32 — 1 host']);
+  });
+
+  it('255.255.255.0/32 is the single address, as before', () => {
+    expect(calculate('255.255.255.0/32')).toMatchObject({ title: '255.255.255.0/32', summary: '/32 — 1 host' });
+  });
+
+  it.each(['255.0.255.0', '255.255.255.1'])('%s is not contiguous', (input) => {
+    expect(calculate(input).error).toBe(
+      `${input} is not a contiguous netmask — the 1-bits must run unbroken from the left, like 255.255.240.0. ` +
+        `If you mean this single address, type ${input}/32.`,
+    );
+  });
+
+  it.each([
+    ['0.0.0.255', 24, '255.255.255.0'],
+    ['0.0.15.255', 20, '255.255.240.0'],
+    ['0.255.255.255', 8, '255.0.0.0'],
+    ['0.0.0.1', 31, '255.255.255.254'],
+    ['0.0.0.3', 30, '255.255.255.252'],
+  ])('%s is a wildcard mask', (input, prefix, netmask) => {
+    expect(calculate(input).error).toBe(
+      `${input} looks like a wildcard mask. As a prefix that is /${prefix} — try /${prefix} behind your address, ` +
+        `like 10.0.0.0/${prefix}, or the netmask ${netmask}. If you mean this single address, type ${input}/32.`,
+    );
+  });
+
+  it('the other inputs with a mask in them fail as before', () => {
+    expect(calculate('255.255.255.256').error).toBe('Octet 256 is greater than 255 — each octet runs 0–255.');
+    expect(calculate('255.255.255.0 192.168.1.0').error).toMatch(/^192\.168\.1\.0 is not a contiguous netmask/);
   });
 });

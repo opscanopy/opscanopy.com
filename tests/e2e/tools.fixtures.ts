@@ -21,6 +21,7 @@
  *     slug: 'my-tool',
  *     family: 'cm',
  *     hashKey: '#s=',
+ *     writesAddress: false,
  *     seededResultString: 'something the first example always renders',
  *     invalidInput: 'input the engine rejects with a specific diagnostic',
  *     calmErrorString: 'the engine diagnostic, byte-for-byte from its vectors',
@@ -57,6 +58,14 @@
  *                          ~2000-char hash cap, so they omit `data-copy-link`
  *                          entirely). J3 asserts a null-hash tool NEVER writes
  *                          a fragment.
+ * - `writesAddress`      — does the tool put the input into the address bar?
+ *                          `true`: one short value (an address, a cron line, a
+ *                          size). A valid chip, typing or Run writes `hashKey`.
+ *                          `false`: the visitor pastes a whole file, a log or
+ *                          free text for a program. Example, typing and Run
+ *                          leave the address EMPTY, and only Copy link makes
+ *                          a link (rule of 2027-01-01). Also `false` for every
+ *                          tool with `hashKey: null`: no link at all.
  * - `seededResultString` — a substring that MUST appear in the results
  *                          container after the boot seed (first example chip)
  *                          evaluates. Pick something stable and tool-specific,
@@ -83,6 +92,10 @@
  *                          NO `aria-live` (the `role="status"` summary is the
  *                          sole live region), so point it at the results box
  *                          itself, not at an ancestor panel.
+ * - `errorSelector`      — only for a tool that shows its diagnostic in a box
+ *                          of its own and empties the results meanwhile (jq).
+ *                          J2 and J3 read `calmErrorString` there and ask that
+ *                          no old result is left beside it.
  *
  * Selectors NOT listed here are shared and tool-agnostic — chips, copy
  * controls, the status summary, the snapshot row — and live in `_shared.ts`
@@ -110,12 +123,15 @@ export interface ToolFixture {
   slug: string;
   family: ToolFamily;
   hashKey: string | null;
+  /** The two groups of the address-bar rule. See the field rules above. */
+  writesAddress: boolean;
   seededResultString: string;
   invalidInput: string;
   calmErrorString: string;
   xssPayload: string;
   inputSelector: string;
   resultsSelector: string;
+  errorSelector?: string;
 }
 
 /** Append one entry per tool, at the end. Empty = every journey is a no-op. */

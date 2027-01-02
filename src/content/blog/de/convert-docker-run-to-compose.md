@@ -2,6 +2,7 @@
 title: "Einen docker-run-Befehl in docker-compose.yml umwandeln"
 description: "Wandle jeden docker-run-Befehl Flag für Flag in einen docker-compose.yml-Service um – Ports, Volumes, Environment, Restart und mehr. Zum Kopieren und Einfügen."
 pubDate: 2026-06-09
+updatedDate: 2027-01-02
 tags: ["docker","docker-compose","containers"]
 lang: de
 translationOf: "convert-docker-run-to-compose"
@@ -91,7 +92,7 @@ ports:
   - "5432:5432"
 ```
 
-Die Anführungszeichen sind nicht optional. Ein nacktes `5432:5432` wird von YAML-1.1-Parsern als Sexagesimalzahl (Basis 60) gelesen, was das Mapping stillschweigend korrumpiert. Das ist einer der häufigsten Fehler bei der Umwandlung von Hand – quote deine Ports also immer.
+Quote jeden Port. Ältere YAML-Reader machen aus einem Paar kleiner Zahlen wie `22:22` eine Zahl zur Basis 60, und Anführungszeichen kosten nichts.
 
 ### -v / --volume und --mount → volumes
 
@@ -103,7 +104,7 @@ volumes:
   - /data:/usr/share/nginx/html:ro
 ```
 
-Eine Langform wie `--mount type=bind,source=/data,target=/app,readonly` wird auf dieselbe kurze `source:target:ro`-Form reduziert. Benannte Volumes und Bind-Mounts bleiben exakt so erhalten, wie sie geschrieben wurden – das Umwandeln erfindet keine Top-Level-`volumes:`-Deklaration, die du gar nicht angefordert hast (mehr dazu bei den Stolperfallen).
+Eine Langform wie `--mount type=bind,source=/data,target=/app,readonly` wird auf dieselbe kurze `source:target:ro`-Form reduziert. Beide Arten bleiben exakt so erhalten, wie sie geschrieben wurden. Ein benanntes Volume wie `pgdata` bekommt zusätzlich einen Top-Level-Eintrag unter `volumes:`, weil Compose die Datei ohne ihn ablehnt (mehr dazu bei den Stolperfallen).
 
 ### -e / --env-file → environment / env_file
 
@@ -134,15 +135,25 @@ user: 1000:1000
 
 ### --network → networks (oder network_mode)
 
-Ein benanntes Netzwerk wird zu einem Eintrag in der `networks:`-Liste. Aber `host` und `none` sind Sonderfälle – sie sind Netzwerk-*Modi*, keine Netzwerke, und werden daher stattdessen auf `network_mode` abgebildet:
+Ein benanntes Netzwerk wird zu einem Eintrag in der `networks:`-Liste, dazu kommt ein Top-Level-Eintrag unter `networks:`, der es deklariert. Aber `host` und `none` sind Sonderfälle – sie sind Netzwerk-*Modi*, keine Netzwerke, und werden daher stattdessen auf `network_mode` abgebildet:
 
 ```yaml
-# docker run --network backend
+# docker run --network backend myorg/api:1.4.0
+services:
+  app:
+    image: myorg/api:1.4.0
+    networks:
+      - backend
 networks:
-  - backend
+  backend:
+```
 
-# docker run --network host
-network_mode: host
+```yaml
+# docker run --network host myorg/api:1.4.0
+services:
+  app:
+    image: myorg/api:1.4.0
+    network_mode: host
 ```
 
 ### --cap-add, --cap-drop, --add-host
@@ -170,7 +181,7 @@ docker run --health-cmd "redis-cli ping" \
 
 ```yaml
 healthcheck:
-  test: "CMD-SHELL redis-cli ping"
+  test: ["CMD-SHELL", "redis-cli ping"]
   interval: 10s
   timeout: 3s
   retries: 5
@@ -230,31 +241,35 @@ services:
       - NET_ADMIN
     cap_drop:
       - ALL
+networks:
+  backend: {}
 ```
 
-Beachte, was übernommen wurde und was nicht. `--name api` hat sowohl den Service-Key als auch `container_name` gesetzt. Der Port ist gequotet. `-d` ist verschwunden – du startest das Ganze mit `docker compose up -d`. Alles andere ist eine direkte Übersetzung von Flag zu Key in der festen, gut lesbaren Reihenfolge, die die Compose-Konventionen erwarten.
+Beachte, was übernommen wurde und was nicht. `--name api` hat sowohl den Service-Key als auch `container_name` gesetzt. Der Port ist gequotet. `backend` steht unter dem Service und ist auf der obersten Ebene deklariert; gibt es das Netzwerk schon, schreib [`external: true`](https://docs.docker.com/reference/compose-file/networks/#external) statt `{}`. `-d` ist verschwunden – du startest das Ganze mit `docker compose up -d`. Alles andere ist eine direkte Übersetzung von Flag zu Key in der festen, gut lesbaren Reihenfolge, die die Compose-Konventionen erwarten.
 
 ## Stolperfallen beim Umwandeln von docker run -p -v -e in Compose
 
 Das Mapping ist mechanisch, aber eine Handvoll Details bringen die Leute ins Stolpern.
 
-**Benannte Volumes vs. Bind-Mounts.** Beide nutzen dieselbe `-v`-Syntax, also landen sie in derselben `volumes:`-Liste – aber sie bedeuten Unterschiedliches. `-v /data:/app` ist ein *Bind-Mount* eines Host-Pfads; `-v pgdata:/app` ist ein *benanntes Volume*, das von Docker verwaltet wird. Ein nackter relativer oder absoluter Pfad mit führendem `/` (oder `.`) ist ein Bind-Mount; ein nackter Name ist ein Volume. Beim Umwandeln bleibt der String exakt so erhalten, wie er geschrieben wurde, und es wird **kein** Top-Level-`volumes:`-Block erzeugt, den benannte Volumes technisch eigentlich brauchen. Compose legt implizit ein quasi-anonymes Volume an, aber wenn du es explizit und teilbar haben willst, füge es selbst hinzu:
+**Benannte Volumes vs. Bind-Mounts.** Beide nutzen dieselbe `-v`-Syntax, also landen sie in derselben `volumes:`-Liste – aber sie bedeuten Unterschiedliches. `-v /data:/app` ist ein *Bind-Mount* eines Host-Pfads; `-v pgdata:/app` ist ein *benanntes Volume*, das von Docker verwaltet wird. Ein nackter relativer oder absoluter Pfad mit führendem `/` (oder `.`) ist ein Bind-Mount; ein nackter Name ist ein Volume. Der Converter behält den String so, wie er geschrieben wurde, und ergänzt den Top-Level-Eintrag unter `volumes:`, weil Compose ein benanntes Volume ablehnt, das nicht deklariert ist:
 
 ```yaml
 services:
   db:
     image: postgres:16
+    environment:
+      - POSTGRES_PASSWORD=change-me
     volumes:
       - pgdata:/var/lib/postgresql/data
 volumes:
   pgdata:
 ```
 
-**Environment-Präzedenz.** Wenn du sowohl `environment` als auch `env_file` verwendest, gewinnen die Werte, die direkt in `environment` gesetzt sind, gegenüber demselben Key in einer Env-Datei. Und keiner von beiden überschreibt eine Variable, die bereits in der Shell gesetzt ist, wenn du `docker compose up` ausführst – es sei denn, du referenzierst sie. Halte Secrets aus `environment:` heraus (das wird committet) und in `env_file:` (gitignored) – und prüfe die Keys der Datei mit dem [Env Example Checker](/env-example-checker/), bevor du sie ausrollst.
+**Environment-Präzedenz.** Wenn du sowohl `environment` als auch `env_file` verwendest, gewinnen die Werte, die direkt in `environment` gesetzt sind, gegenüber demselben Key in einer Env-Datei. Eine Variable in deiner Shell [erreicht den Container nicht von selbst](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/). Sie tut es, wenn du `KEY` ohne Wert oder `${KEY}` schreibst. Halte Secrets aus `environment:` heraus (das wird committet) und in `env_file:` (gitignored) – und prüfe die Keys der Datei mit dem [Env Example Checker](/env-example-checker/), bevor du sie ausrollst.
 
 **Die Netzwerk-Modi host und none.** Wie oben beschrieben sind `--network host` und `--network none` keine Netzwerke – sie sind Modi. `host` unter eine `networks:`-Liste zu setzen, ist ungültig; es muss `network_mode: host` heißen. So etwas übersieht man von Hand leicht, weil die Schreibweise des Flags identisch ist mit einem normalen `--network backend`.
 
-**Ports: publish vs. expose.** `-p` *veröffentlicht* (publish) einen Port auf dem Host (`ports:`), und das ist fast immer das, was du meinst. Es gibt kein Äquivalent für ein `-p` ohne Host-Seite, das Compose' `expose:` entspräche (nur Container-zu-Container, ohne Host-Bindung) – `expose` stammt aus der `EXPOSE`-Direktive des Images oder einem expliziten `expose:`-Key, nicht aus `docker run -p`. Greif beim Umwandeln eines `-p`-Flags nicht zu `expose:`; du willst `ports:`.
+**Ports: publish vs. expose.** `-p` *veröffentlicht* (publish) einen Port auf dem Host (`ports:`), und das ist fast immer das, was du meinst. [`docker run --expose`](https://docs.docker.com/reference/cli/docker/container/run/#publish) ist das Gegenstück zu `expose:` in Compose (nur Container-zu-Container). `-p` ist es nicht. Greif beim Umwandeln eines `-p`-Flags nicht zu `expose:`; du willst `ports:`.
 
 ## Wandle es sofort um
 
@@ -262,4 +277,4 @@ Die obigen Regeln sind alles, was du brauchst, um das von Hand zu erledigen. Abe
 
 Der [Docker Run to Compose converter](/docker-run-to-compose/) übernimmt die mechanische Übersetzung für dich. Er tokenisiert den Befehl so, wie es eine Shell tun würde – unter Berücksichtigung von Anführungszeichen, gebündelten Kurz-Flags wie `-it` und Backslash-Zeilenumbrüchen –, bildet jedes Flag auf den passenden Compose-Key ab und gibt deterministisches YAML aus. Flags ohne Äquivalent (`--rm`, `-d`) kommen als Warnungen zurück, statt stillschweigend zu verschwinden, sodass nichts ohne dein Wissen wegfällt. Es funktioniert auch in umgekehrter Richtung: Füge einen Compose-Service ein und erhalte eine äquivalente `docker run`-Zeile zurück.
 
-Alles passiert in deinem Browser, sodass du Befehle einfügen kannst, die private Registries benennen oder Secret-tragende `-e`-Werte enthalten, ohne dass irgendetwas den Tab verlässt. Füge deinen Befehl ein, lies die Warnungen und committe das Ergebnis.
+Alles passiert in deinem Browser, sodass du Befehle einfügen kannst, die private Registries benennen oder Secret-tragende `-e`-Werte enthalten, ohne dass irgendetwas den Tab verlässt. Füge jeweils einen Befehl ein, der mit `docker run` beginnt, lies die Warnungen und committe das Ergebnis.

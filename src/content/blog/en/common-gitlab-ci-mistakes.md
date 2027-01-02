@@ -2,6 +2,7 @@
 title: "7 Common .gitlab-ci.yml Mistakes (and How to Catch Them)"
 description: "The .gitlab-ci.yml mistakes that turn pipelines red: undefined stages, jobs without scripts, broken needs and rules, anchor misuse — each with a fix."
 pubDate: 2026-06-12
+updatedDate: 2027-01-02
 tags: ["gitlab-ci","ci-cd","yaml"]
 relatedTool:
   name: "GitLab CI Validator"
@@ -27,7 +28,7 @@ release-job:
     - make release
 ```
 
-GitLab rejects this with something like `chosen stage release does not exist; available stages are .pre, build, test, .post`. A job's `stage:` has to be one of the names in your top-level `stages:` list — or one of the five implicit stages GitLab always provides: `.pre`, `build`, `test`, `deploy`, and `.post`.
+GitLab rejects this with something like `chosen stage release does not exist; available stages are .pre, build, test, .post`. A job's `stage:` has to be one of the names in your top-level `stages:` list. [Only `.pre` and `.post` are always available](https://docs.gitlab.com/ci/yaml/#stages). `build`, `test` and `deploy` are the default when you write no list.
 
 There is a quieter version of this bug. A job with no `stage:` at all defaults to `test`. If you declared a custom `stages:` list that does not include `test`, that job has nowhere to run and GitLab errors the same way. The fix is the same in both cases — declare the stage:
 
@@ -54,7 +55,7 @@ empty-job:
   # no script, run, trigger, or extends
 ```
 
-This produces the GitLab CI job without script error — `job config should implement a script: or a trigger: keyword`. A visible job has to *do* something. There are exactly four ways to satisfy that: run commands with `script:` (or the newer `run:`), start a downstream pipeline with `trigger:`, or inherit one of those from somewhere else via `extends:`. A job with none of the four is rejected.
+This produces the GitLab CI job without script error — [`config should implement the script:, run:, or trigger: keyword`](https://gitlab.com/gitlab-org/gitlab/-/blob/master/lib/gitlab/ci/config/entry/jobs.rb). A visible job has to *do* something. There are exactly four ways to satisfy that: run commands with `script:` (or the newer `run:`), start a downstream pipeline with `trigger:`, or inherit one of those from somewhere else via `extends:`. A job with none of the four is rejected.
 
 The confusion that causes this is the global/default block. Teams set a `before_script:` or a `default:` section and assume a job inherits a *command* from it. It does not. `before_script` runs *around* your script; it is not the script. `default:` supplies defaults for keys like `image:` and `cache:`, but it does not give a job an executable surface. The job still needs its own `script:` (or a `trigger`, `run`, or `extends`):
 
@@ -99,7 +100,7 @@ test:
   script: make test
 ```
 
-The same rule applies to `dependencies:`. Every artifact dependency you list has to name a job that actually exists, or the download fails at runtime.
+The same rule applies to `dependencies:`. Every artifact dependency you list has to name a job that actually exists, or [GitLab rejects the file](https://gitlab.com/gitlab-org/gitlab/-/blob/master/lib/gitlab/ci/yaml_processor.rb).
 
 ## 4. rules that never match (or always do) — and mixing only/except with rules
 
@@ -116,7 +117,7 @@ Two GitLab CI rules and extends errors are packed into this one job. First, `whe
 
 ![A short broken .gitlab-ci.yml snippet with red callout bubbles pointing at an undefined stage, a job with no script, and a bad needs reference](/blog/common-gitlab-ci-mistakes-diagram.svg)
 
-The other half of this category is logic, and it is harder to spot because the YAML is valid. A rule whose `if:` references a variable that is empty on the branch you care about silently never matches, and the job never runs. A rule with no condition always matches. And `rules:` cannot be combined with the legacy `only:`/`except:` keywords in the same job — GitLab errors if you use both. `only`/`except` still work, but they are no longer actively developed, so new pipelines should standardize on `rules`. Write `rules` as a list, with each item carrying its condition and `when`:
+The other half of this category is logic, and it is harder to spot because the YAML is valid. A rule whose `if:` references a variable that is empty on the branch you care about silently never matches, and the job never runs. A rule with no condition always matches. And `rules:` cannot be combined with the legacy `only:`/`except:` keywords in the same job — GitLab errors if you use both. `only`/`except` still work, but [GitLab has deprecated them](https://docs.gitlab.com/ci/yaml/deprecated_keywords/), so new pipelines should standardize on `rules`. Write `rules` as a list, with each item carrying its condition and `when`:
 
 ```yaml
 deploy:
@@ -175,7 +176,7 @@ GitLab supports both YAML anchors (`&name` / `*name` with the `<<:` merge key) a
 
 What goes wrong:
 
-- **Forgetting the dot.** If your template is named `deploy_template:` without the leading dot, GitLab treats it as a real job — and a real job with no script (just an anchor target) triggers the no-script error from mistake two.
+- **Forgetting the dot.** If your template is named `deploy_template:` without the leading dot, GitLab treats it as [a real job](https://docs.gitlab.com/ci/jobs/#hide-a-job). If it has a script, it runs in every pipeline; if not, you get the no-script error from mistake two.
 - **Anchors don't cross files.** A YAML anchor is local to one document. If you `include:` another file and try to reference an anchor defined there, it will not resolve. `extends:` is the cross-file-safe choice; reach for it when reuse spans includes.
 - **A merge key can't be partially overridden the way you think.** `<<:` does a shallow merge, so re-declaring a nested key replaces the whole sub-tree rather than merging into it.
 
@@ -221,6 +222,6 @@ Six of these seven mistakes are structural — they live in how the jobs, stages
 
 The [GitLab CI Validator](/gitlab-ci-validator/) runs these checks in your browser. Paste a `.gitlab-ci.yml` and it parses the YAML, then flags the structural problems above — an undefined stage, a job with no `script`/`run`/`trigger`/`extends`, `needs`/`dependencies`/`extends` references that point at jobs that do not exist, an invalid `when:`, a non-list `rules:`, legacy `only`/`except`, and bad `image`/`services` shapes — each with the line and a concrete fix. Nothing is uploaded; the whole check is client-side, so you can run it against private pipelines and proprietary runner config without sending anything anywhere.
 
-If your pipelines also run on GitHub, the same before-you-push idea applies to workflows — our walkthrough of [GitHub Actions security misconfigurations](/blog/github-actions-security-misconfigurations/) covers the GitHub-side equivalents, from over-broad token permissions to unpinned third-party actions.
+If your pipelines also run on GitHub, the same before-you-push idea applies to workflows — our walkthrough of [GitHub Actions security misconfigurations](/blog/github-actions-security-misconfigurations/) covers the GitHub-side equivalents, from over-broad token permissions to unpinned third-party actions. If a GitHub job runs although its condition looks false, read why [an `if:` can always be true](/blog/github-actions-if-condition-always-true/).
 
 A red pipeline that never ran is the cheapest possible failure to prevent. Catch the structural mistakes before the commit, and the only red you see is a test that genuinely failed.

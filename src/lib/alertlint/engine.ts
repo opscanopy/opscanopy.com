@@ -26,8 +26,7 @@
 
 import yaml from 'js-yaml';
 import { checkRegexSafety } from '../regex-safety';
-import { base64UrlEncode, base64UrlDecode } from '../codec';
-import type { RunResult, TestResult, ShareState } from './types';
+import type { RunResult, TestResult } from './types';
 
 /* ────────────────────────────────────────────────────────────────────────── *
  *  Parsed-document shapes (loose — user input is validated as we read it).
@@ -237,6 +236,16 @@ function parseLogSelector(expr: string, ctx: string): LogSelector {
     throw new EvalError(`Expected a stream selector "{...}" in ${ctx}.`);
   }
   const matchers = parseMatchers(expr.slice(open + 1, close), ctx);
+  // Loki answers HTTP 400 to a selector that an unlabelled stream would match,
+  // so a rule with one never runs and must not be reported as firing
+  // (`validateMatchers` in its pkg/logql/syntax/parser.go).
+  const acceptsEmpty = (m: LabelMatcher) => matchesLabels({ t: 0, labels: {}, line: '' }, [m]);
+  if (matchers.every(acceptsEmpty)) {
+    throw new EvalError(
+      `Loki would refuse the selector ${expr.slice(open, close + 1)} in ${ctx}. ` +
+        'Loki needs at least one matcher that cannot be empty, e.g. {app="api"} or {app=~".+"}.',
+    );
+  }
   const filters: LineFilter[] = [];
 
   // Walk the remainder for line filters.
@@ -620,32 +629,58 @@ function evaluateAlertRule(
   const alerts: FiringAlert[] = [];
   if (intersection) {
     for (const [key, s] of intersection) {
-      // Alert label set = rule.labels merged over the series' own labels.
-      const labels: Record<string, string> = {
-        ...s.labels,
-        ...(rule.labels ?? {}),
-      };
-      alerts.push({ labels, value: latest.get(key)?.value ?? s.value });
+      const value = latest.get(key)?.value ?? s.value;
+      // Alert label set = rule.labels merged over the series' own labels. They
+      // are templates over the series' labels, and one that comes out empty is
+      // no label at all (Prometheus: `labels.Builder.Set`).
+      const labels: Record<string, string> = { ...s.labels };
+      for (const [k, v] of Object.entries(rule.labels ?? {})) {
+        const text = typeof v === 'string' ? renderTemplate(v, s.labels, value) : v;
+        if (text === '') delete labels[k];
+        else labels[k] = text;
+      }
+      alerts.push({ labels, value });
     }
   }
   return { alerts };
 }
 
 /* ────────────────────────────────────────────────────────────────────────── *
- *  Annotation templating.  We support the `{{ $value }}` and `{{ $labels.x }}`
+ *  Label and annotation templating.  We support the `{{ $value }}` and `{{ $labels.x }}`
  *  forms that appear in typical Loki annotations, plus literal text.
  * ────────────────────────────────────────────────────────────────────────── */
 
+/** The two known forms (first group), or the `{{` of any other template. */
+const TEMPLATE = /\{\{(?:\s*(\$value|\.Value|(?:\$labels|\.Labels)\.([a-zA-Z_]\w*))\s*\}\})?/g;
+
+/** A float as Go's `%v` writes it: 1e-05, not 0.00001. */
+function goFloat(v: number): string {
+  if (Math.abs(v) === Infinity) return v > 0 ? '+Inf' : '-Inf';
+  const text = v !== 0 && Math.abs(v) < 1e-4 ? v.toExponential() : String(v);
+  return text.replace(/e([+-])(\d)$/, 'e$10$2');
+}
+
+/** Fill in the known forms. Any other template stays in the text as it is. */
 function renderTemplate(tpl: string, labels: Record<string, string>, value?: number): string {
-  return tpl.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, raw) => {
-    const token = String(raw).trim();
-    if (token === '$value' || token === '.Value') {
-      return value !== undefined ? String(value) : '';
-    }
-    const lbl = token.match(/^(?:\$labels|\.Labels)\.([a-zA-Z_][a-zA-Z0-9_]*)$/);
-    if (lbl) return labels[lbl[1]] ?? '';
-    return ''; // unknown template token → empty (preview tolerance)
+  return tpl.replace(TEMPLATE, (all, known?: string, label?: string) => {
+    if (!known) return all;
+    if (label) return labels[label] ?? '';
+    return value !== undefined ? goFloat(value) : '';
   });
+}
+
+/** A text that decides the verdict must not hold a template this preview cannot fill in. */
+function requireKnownTemplates(rule: LokiRule, what: 'label' | 'annotation', key: string, tpl: unknown): void {
+  if (typeof tpl !== 'string') return;
+  for (const m of tpl.matchAll(TEMPLATE)) {
+    if (m[1]) continue;
+    const end = tpl.indexOf('}}', m.index);
+    const named = tpl.slice(m.index, end < 0 ? undefined : end + 2);
+    throw new EvalError(
+      `Rule "${rule.alert ?? '(unnamed)'}": the ${what} “${key}” holds the template ${named}, ` +
+        'which this preview cannot fill in. It knows only {{ $value }} and {{ $labels.name }}.',
+    );
+  }
 }
 
 /* ────────────────────────────────────────────────────────────────────────── *
@@ -713,8 +748,9 @@ export function runTests(rulesYaml: string, testYaml: string): RunResult {
   }
 
   try {
-    // Index every rule by alertname and by record name for quick lookup.
-    const alertRules = new Map<string, LokiRule>();
+    // Index every rule by alertname and by record name for quick lookup. Alert
+    // names repeat on purpose (one rule per severity), so each keeps a list.
+    const alertRules = new Map<string, LokiRule[]>();
     const recordRules = new Map<string, LokiRule>();
     const groups = ruler.groups ?? [];
     if (!Array.isArray(groups)) {
@@ -725,7 +761,11 @@ export function runTests(rulesYaml: string, testYaml: string): RunResult {
         if (!rule || typeof rule.expr !== 'string') {
           throw new EvalError(`Rule in group "${group.name ?? '?'}" is missing a string \`expr\`.`);
         }
-        if (rule.alert) alertRules.set(rule.alert, rule);
+        if (rule.alert) {
+          const sameName = alertRules.get(rule.alert);
+          if (sameName) sameName.push(rule);
+          else alertRules.set(rule.alert, [rule]);
+        }
         else if (rule.record) recordRules.set(rule.record, rule);
         else throw new EvalError('Each rule needs either an `alert:` or a `record:` field.');
       }
@@ -752,9 +792,9 @@ export function runTests(rulesYaml: string, testYaml: string): RunResult {
         const evalLabel = String(art.eval_time ?? '0m');
         const evalT = parseDuration(art.eval_time, `${ctx}.eval_time`);
         const alertname = art.alertname ?? '';
-        const rule = alertRules.get(alertname);
+        const rules = alertRules.get(alertname);
 
-        if (!rule) {
+        if (!rules) {
           results.push({
             name: alertname || '(missing alertname)',
             evalTime: evalLabel,
@@ -765,32 +805,41 @@ export function runTests(rulesYaml: string, testYaml: string): RunResult {
           continue;
         }
 
-        const { alerts: firing, note } = evaluateAlertRule(
-          rule,
-          store,
-          evalT,
-          intervalSeconds,
-          evalLabel,
-          ctx,
-        );
         const expected = art.exp_alerts ?? [];
 
-        // Build a comparable “actual” alert list (with rendered annotations).
-        const actualAlerts = firing.map((f) => {
-          // Each firing series renders its OWN value; computeRuleValue is only
-          // a fallback for the single-unlabelled-series shape.
-          const value = f.value ?? computeRuleValue(rule, store, evalT, ctx);
-          const annotations: Record<string, string> = {};
-          for (const [k, v] of Object.entries(rule.annotations ?? {})) {
-            annotations[k] = renderTemplate(v, f.labels, value);
-          }
-          return { labels: f.labels, annotations };
+        // Every rule with this name is evaluated and the alerts are joined, each
+        // with its own rendered annotations, as promtool does.
+        const notes = new Set<string>();
+        const compared = new Set(expected.flatMap((e) => Object.keys(e?.exp_annotations ?? {})));
+        const actualAlerts = rules.flatMap((rule) => {
+          // promtool refuses a broken template even when the alert does not fire.
+          for (const [k, v] of Object.entries(rule.labels ?? {})) requireKnownTemplates(rule, 'label', k, v);
+          for (const k of compared) requireKnownTemplates(rule, 'annotation', k, rule.annotations?.[k]);
+          const { alerts: firing, note } = evaluateAlertRule(
+            rule,
+            store,
+            evalT,
+            intervalSeconds,
+            evalLabel,
+            ctx,
+          );
+          if (note) notes.add(note);
+          return firing.map((f) => {
+            // Each firing series renders its OWN value; computeRuleValue is only
+            // a fallback for the single-unlabelled-series shape.
+            const value = f.value ?? computeRuleValue(rule, store, evalT, ctx);
+            const annotations: Record<string, string> = {};
+            for (const [k, v] of Object.entries(rule.annotations ?? {})) {
+              annotations[k] = renderTemplate(v, f.labels, value);
+            }
+            return { labels: f.labels, annotations };
+          });
         });
 
         const verdict = compareAlerts(alertname, expected, actualAlerts);
         results.push({
           ...verdict,
-          message: note ? `${verdict.message} ${note}` : verdict.message,
+          message: [verdict.message, ...notes].join(' '),
           evalTime: evalLabel,
           kind: 'alert',
         });
@@ -1021,38 +1070,4 @@ function nowMs(): number {
     return performance.now();
   }
   return Date.now();
-}
-
-/* ────────────────────────────────────────────────────────────────────────── *
- *  Shareable-URL state (base64url in the location hash).
- * ────────────────────────────────────────────────────────────────────────── */
-
-/**
- * Encode the editor state into a URL hash fragment, e.g.
- *   "#s=eyJydWxlcyI6Ii4uLiJ9".
- */
-export function encodeState(rules: string, test: string): string {
-  const payload: ShareState = { rules, test };
-  return '#s=' + base64UrlEncode(JSON.stringify(payload));
-}
-
-/**
- * Decode the current `location.hash` into a ShareState, or null when absent /
- * malformed. SSR-safe: returns null when `window` is undefined.
- */
-export function decodeState(): ShareState | null {
-  if (typeof window === 'undefined') return null;
-  const hash = window.location.hash ?? '';
-  const m = hash.match(/[#&]s=([^&]+)/);
-  if (!m) return null;
-  try {
-    const json = base64UrlDecode(m[1]);
-    const parsed = JSON.parse(json) as Partial<ShareState>;
-    if (typeof parsed.rules === 'string' && typeof parsed.test === 'string') {
-      return { rules: parsed.rules, test: parsed.test };
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }

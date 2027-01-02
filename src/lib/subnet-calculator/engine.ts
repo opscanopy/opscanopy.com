@@ -1,7 +1,8 @@
 /**
  * Subnet / CIDR Calculator — engine. Accepts an IPv4/IPv6 address with a
  * /prefix, an address plus a dotted netmask ("192.168.1.0 255.255.255.0" or
- * "192.168.1.0/255.255.255.0"), or a bare address (one host: /32 or /128),
+ * "192.168.1.0/255.255.255.0"), a bare address (one host: /32 or /128), or a
+ * netmask on its own ("255.255.255.0"),
  * and returns answer tiles (usable hosts, range, totals) plus grouped detail
  * rows. Invalid input yields a targeted, human diagnostic instead of a generic
  * parse error. Pure + browser-safe; never throws on user input.
@@ -13,7 +14,7 @@ import {
   networkAddr,
   lastAddr,
   addrCount,
-  classify,
+  classifyCidr,
   formatAddr,
   parseIPv4,
   parseIPv6,
@@ -23,6 +24,7 @@ import {
   ipv6Expand,
   type IpVersion,
 } from '../ip-core';
+import { portError } from '../ip-lines';
 import type { SubnetResult, SubnetStat, SubnetGroup } from './types';
 
 /** Thin space (U+2009) used for display-only digit grouping. */
@@ -101,14 +103,14 @@ function diagnoseIPv6(s: string): string {
 /* ── Input grammar ────────────────────────────────────────────────────────── */
 
 type ParsedAddr = { version: IpVersion; addr: bigint } | { error: string };
-type Parsed = { version: IpVersion; addr: bigint; prefix: number } | { error: string };
+type Parsed = { version: IpVersion; addr: bigint; prefix: number; maskOnly?: true } | { error: string };
 
 /** Parse a bare address token, diagnosing the failure by its shape. */
 function parseAddress(tok: string): ParsedAddr {
   if (tok.includes(':')) {
     const v6 = parseIPv6(tok);
     if (v6 !== null) return { version: 6, addr: v6 };
-    return { error: diagnoseIPv6(tok) };
+    return { error: portError(tok) ?? diagnoseIPv6(tok) };
   }
   const v4 = parseIPv4(tok);
   if (v4 !== null) return { version: 4, addr: v4 };
@@ -125,6 +127,34 @@ function maskToPrefix(mask: bigint): number | null {
   let p = 0;
   while (p < 32 && ((mask >> BigInt(31 - p)) & 1n) === 1n) p++;
   return maskForPrefix(4, p) === mask ? p : null;
+}
+
+const notContiguous = (mask: string): string =>
+  `${mask} is not a contiguous netmask — the 1-bits must run unbroken from the left, like 255.255.240.0.`;
+
+/**
+ * A bare IPv4 address that is really a mask: a netmask from /8 up (nothing from
+ * 240.0.0.0 up is a host, RFC 1112 §4) or the wildcard mask of /8 to /31. Null
+ * for every other address, 255.255.255.255 included: as a mask and as an
+ * address it means the same single host.
+ */
+function readBareMask(addr: bigint): Parsed | null {
+  const mask = ipv4ToString(addr);
+  const single = `If you mean this single address, type ${mask}/32.`;
+  if (addr >> 24n === 255n) {
+    const prefix = maskToPrefix(addr);
+    if (prefix === 32) return null;
+    if (prefix === null) return { error: `${notContiguous(mask)} ${single}` };
+    return { version: 4, addr, prefix, maskOnly: true };
+  }
+  const netmask = fullMask(4) ^ addr;
+  const prefix = maskToPrefix(netmask);
+  if (prefix === null || prefix < 8 || prefix > 31) return null;
+  return {
+    error:
+      `${mask} looks like a wildcard mask. As a prefix that is /${prefix} — try /${prefix} behind your address, ` +
+      `like 10.0.0.0/${prefix}, or the netmask ${ipv4ToString(netmask)}. ${single}`,
+  };
 }
 
 /** Resolve a netmask token (from "addr mask" or "addr/mask") against a parsed address. */
@@ -157,14 +187,12 @@ function resolveMask(version: IpVersion, addr: bigint, maskTok: string): Parsed 
         `/${wildcardPrefix} — try ${addrStr}/${wildcardPrefix} or ${addrStr} ${ipv4ToString(complement)}.`,
     };
   }
-  return {
-    error: `${ipv4ToString(maskVal)} is not a contiguous netmask — the 1-bits must run unbroken from the left, like 255.255.240.0.`,
-  };
+  return { error: notContiguous(ipv4ToString(maskVal)) };
 }
 
 /**
- * The input grammar: "addr/prefix", "addr netmask", "addr/netmask", or a bare
- * address (one host). Whitespace is collapsed first.
+ * The input grammar: "addr/prefix", "addr netmask", "addr/netmask", a bare
+ * address (one host) or a bare netmask. Whitespace is collapsed first.
  */
 function parseInput(raw: string): Parsed {
   const s = raw.replace(/\s+/g, ' ').trim();
@@ -192,7 +220,8 @@ function parseInput(raw: string): Parsed {
   if (slash === -1) {
     const a = parseAddress(tok);
     if ('error' in a) return a;
-    return { version: a.version, addr: a.addr, prefix: BITS[a.version] }; // bare address = one host
+    const mask = a.version === 4 ? readBareMask(a.addr) : null;
+    return mask ?? { version: a.version, addr: a.addr, prefix: BITS[a.version] }; // bare address = one host
   }
 
   const base = tok.slice(0, slash);
@@ -231,9 +260,29 @@ function withDisplay(label: string, value: string, caption?: string): SubnetStat
   };
 }
 
+/** A netmask without an address: how large such a block is. There is no network to show. */
+function maskResult(mask: string, prefix: number): SubnetResult {
+  // The sizes do not depend on the address, so any block of this prefix gives them.
+  const block = calculate(`0.0.0.0/${prefix}`);
+  return {
+    valid: true,
+    version: 4,
+    maskOnly: true,
+    title: `/${prefix}`,
+    normalized: mask,
+    summary: block.summary,
+    note:
+      `Read as the netmask /${prefix}, because ${mask} is a mask and not a host address. Type an address ` +
+      `in front of it to see the network, like 10.0.0.0/${prefix}. If you mean this single address, type ${mask}/32.`,
+    stats: block.stats.filter((s) => s.label !== 'Usable range'),
+    groups: block.groups.filter((g) => g.heading === 'Masks'),
+  };
+}
+
 export function calculate(input: string): SubnetResult {
   const parsed = parseInput(input ?? '');
   if ('error' in parsed) return bad(parsed.error);
+  if (parsed.maskOnly) return maskResult(ipv4ToString(parsed.addr), parsed.prefix);
 
   const { version, addr, prefix } = parsed;
   const cidr = { version, addr, prefix };
@@ -317,7 +366,7 @@ export function calculate(input: string): SubnetResult {
     groups.push({
       heading: 'Details',
       rows: [
-        { label: 'Address type', value: classify(4, net) },
+        { label: 'Address type', value: classifyCidr(cidr) },
         {
           label: 'Network (integer)',
           value: integer,
@@ -377,7 +426,7 @@ export function calculate(input: string): SubnetResult {
 
     groups.push({
       heading: 'Details',
-      rows: [{ label: 'Address type', value: classify(6, net) }],
+      rows: [{ label: 'Address type', value: classifyCidr(cidr) }],
     });
   }
 

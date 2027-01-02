@@ -10,6 +10,7 @@
  * Everything here is pure: no `window`, no `document`, no clock.
  */
 import { escapeHtml } from '../escape-html';
+import { cidrSubnetLine } from './terraform';
 import type { SplitAllocation, SplitResult, SplitSection } from './types';
 
 export const ALERT_SVG =
@@ -28,16 +29,24 @@ export function errorHtml(message: string): string {
   );
 }
 
-function freeHtml(freeCidrs: string[]): string {
+/** One block with the Terraform call for it on a second line, where there is one. */
+function blockLine(parent: string, cidr: string, dot: string, meta = ''): string {
+  const call = cidrSubnetLine(parent, cidr);
+  return (
+    `<div class="spl-line${call ? ' spl-line--tf' : ''}"><span class="spl-dot${dot}"></span><span>${escapeHtml(cidr)}</span>${meta}` +
+    (call ? `<code class="spl-line__tf">${escapeHtml(call)}</code>` : '') +
+    '</div>'
+  );
+}
+
+function freeHtml(parent: string, freeCidrs: string[]): string {
   if (freeCidrs.length === 0) {
     return (
       '<div class="spl-block"><div class="spl-block__head"><span>Free space (minimal CIDRs)</span></div>' +
       '<p class="spl-none">None — the parent is fully allocated.</p></div>'
     );
   }
-  const lines = freeCidrs
-    .map((c) => `<div class="spl-line"><span class="spl-dot"></span><span>${escapeHtml(c)}</span></div>`)
-    .join('');
+  const lines = freeCidrs.map((c) => blockLine(parent, c, '')).join('');
   return (
     '<div class="spl-block">' +
     `<div class="spl-block__head"><span>Free space (minimal CIDRs)</span><span class="spl-line__meta">${freeCidrs.length} block${freeCidrs.length === 1 ? '' : 's'}</span></div>` +
@@ -46,19 +55,14 @@ function freeHtml(freeCidrs: string[]): string {
   );
 }
 
-function splitHtml(split: SplitSection, nextFree: string | null | undefined): string {
+function splitHtml(parent: string, split: SplitSection, nextFree: string | null | undefined): string {
   const note =
     `<p class="spl-block__note">Next free: ${escapeHtml(nextFree ?? 'none')}</p>`;
   const rows = split.subnets
     .map((s) => {
       const cls =
         s.status === 'used' ? 'spl-dot--used' : s.status === 'partial' ? 'spl-dot--partial' : 'spl-dot--free';
-      return (
-        '<div class="spl-line">' +
-        `<span class="spl-dot ${cls}"></span>` +
-        `<span>${escapeHtml(s.cidr)}</span>` +
-        `<span class="spl-line__meta">${escapeHtml(s.status)}</span></div>`
-      );
+      return blockLine(parent, s.cidr, ` ${cls}`, `<span class="spl-line__meta">${escapeHtml(s.status)}</span>`);
     })
     .join('');
   // `split.total` is the REAL count; `split.subnets.length` is the capped
@@ -112,9 +116,10 @@ export function summaryText(result: SplitResult): string {
 }
 
 export function resultHtml(result: SplitResult): string {
+  const parent = result.parentCidr ?? '';
   return (
-    freeHtml(result.freeCidrs ?? []) +
-    (result.split ? splitHtml(result.split, result.nextFree) : '') +
+    freeHtml(parent, result.freeCidrs ?? []) +
+    (result.split ? splitHtml(parent, result.split, result.nextFree) : '') +
     allocatedHtml(result.allocated ?? [])
   );
 }

@@ -9,7 +9,7 @@
  * capability-gated so the suite passes on runtimes without it.
  */
 import { describe, it, expect } from 'vitest';
-import { decode, verify, sign, generateKeys, stripBearer } from './engine';
+import { decode, verify, sign, generateKeys, stripBearer, secretStillFits } from './engine';
 import { classifyKeyInput, jwksCandidates, b64uToBytes, bytesToB64u } from './keys';
 import { examples } from './examples';
 
@@ -96,9 +96,8 @@ describe('decode()', () => {
     expect(exp!.value).toContain('2020-01-01 00:00:00 UTC');
   });
 
-  it('does NOT mark exp expired when nowMs is at/before the exp instant', () => {
-    // nowMs exactly equal to exp*1000 -> n*1000 < nowMs is false -> still ok.
-    const r = decode(expiredToken, 1577836800 * 1000);
+  it('does NOT mark exp expired when nowMs is before the exp instant', () => {
+    const r = decode(expiredToken, 1577836800 * 1000 - 1);
     const exp = r.claims.find((c) => c.label === 'Expires (exp)');
     expect(exp!.tone).toBe('ok');
     expect(exp!.value).not.toMatch(/\(expired/);
@@ -153,9 +152,9 @@ describe('relative time on claims (REQ-4)', () => {
     const r = decode(`${b64u({ alg: 'HS256' })}.${b64u({ iat: 1700000000 - 7200, exp: 1700000000 + 60 })}.x`, nowMs);
     expect(r.claims.find((c) => c.label.startsWith('Issued'))!.value).toContain('(2 hours ago)');
   });
-  it('exp exactly at now reads "(expires just now)" — boundary is not-expired', () => {
+  it('exp exactly at now reads "(expired just now)" — RFC 7519 §4.1.4, "on or after"', () => {
     const r = decode(expiredToken, 1577836800 * 1000);
-    expect(r.claims.find((c) => c.label.startsWith('Expires'))!.value).toContain('(expires just now)');
+    expect(r.claims.find((c) => c.label.startsWith('Expires'))!.value).toContain('(expired just now)');
   });
   it('future nbf reads "(not yet valid — in …)"', () => {
     const r = decode(`${b64u({ alg: 'HS256' })}.${b64u({ nbf: 1700000000 + 600, exp: 1700000000 + 3600 })}.x`, nowMs);
@@ -879,5 +878,54 @@ describe('generateKeys()', () => {
     const signed = await sign(HEADER_JSON, PAYLOAD_JSON, r.privateJwk!, { alg: 'EdDSA' });
     expect(signed.ok).toBe(true);
     if (signed.ok) expect((await verify(signed.token, r.publicJwk!)).status).toBe('valid');
+  });
+});
+
+// RFC 7519, 4.1.4: the token must not be accepted "on or after" the exp time.
+describe('the second in which a token expires', () => {
+  const exp = 1577836800;
+  const token = `${b64u({ alg: 'HS256' })}.${b64u({ exp })}.x`;
+  const utc = '2020-01-01 00:00:00 UTC';
+
+  it.each([
+    [-1000, 'valid', 'Expires in 1 second', 'expires in 1 second', 'ok'],
+    [-1, 'valid', 'Expires just now', 'expires just now', 'ok'],
+    [0, 'expired', 'Expired just now', 'expired just now', 'error'],
+    [1, 'expired', 'Expired just now', 'expired just now', 'error'],
+    [1000, 'expired', 'Expired 1 second ago', 'expired 1 second ago', 'error'],
+  ])('%s ms from exp: %s', (offset, state, detail, row, tone) => {
+    const r = decode(token, exp * 1000 + offset);
+    expect(r.freshness).toEqual({ state, detail: `${detail} (exp ${utc})` });
+    expect(r.claims.find((c) => c.label === 'Expires (exp)')).toMatchObject({ value: `${exp} · ${utc} (${row})`, tone });
+  });
+});
+
+describe('secretStillFits() — the example secret goes with the example', () => {
+  const ownToken = `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u({ sub: 'visitor' })}.c2ln`;
+
+  it('drops the example secret as soon as the token is another one', () => {
+    expect(secretStillFits(ownToken, classicToken)).toBe(false);
+    expect(secretStillFits(classicToken.slice(0, -1), classicToken)).toBe(false);
+    expect(secretStillFits(`${classicToken}x`, classicToken)).toBe(false);
+    expect(secretStillFits(expiredToken, classicToken)).toBe(false);
+    expect(secretStillFits('', classicToken)).toBe(false);
+  });
+
+  it('keeps it while the token is still the example', () => {
+    expect(secretStillFits(classicToken, classicToken)).toBe(true);
+    expect(secretStillFits(`  ${classicToken}\n`, classicToken)).toBe(true);
+    expect(secretStillFits(`Authorization: Bearer ${classicToken}`, classicToken)).toBe(true);
+  });
+
+  it('never drops a secret the visitor typed or changed', () => {
+    expect(secretStillFits(ownToken, null)).toBe(true);
+    expect(secretStillFits('', null)).toBe(true);
+  });
+
+  it('holds for every bundled example', () => {
+    for (const ex of examples) {
+      expect(secretStillFits(ex.token, ex.token), ex.id).toBe(true);
+      expect(secretStillFits(ownToken, ex.token), ex.id).toBe(false);
+    }
   });
 });

@@ -2,6 +2,7 @@
 title: "Cuándo usar Docker Compose en lugar de docker run"
 description: "Cuál elegir y qué cambia de verdad al dar el salto: la red predeterminada, la política de reinicio, el modo desacoplado y la vuelta a una línea run."
 pubDate: 2026-06-10
+updatedDate: 2027-01-02
 tags: ["docker","docker-compose","containers"]
 lang: es
 translationOf: "docker-run-vs-compose"
@@ -46,19 +47,22 @@ services:
       - POSTGRES_PASSWORD=secret
       - POSTGRES_DB=app
     restart: unless-stopped
+
+volumes:
+  pgdata:
 ```
 
 ![Un mismo contenedor mostrado en dos formatos: a la izquierda un único comando docker run y a la derecha el árbol de un servicio docker-compose.yml, con flechas de conversión bidireccionales](/blog/docker-run-vs-compose-diagram.svg)
 
-La misma imagen, los mismos puertos, el mismo volumen con nombre, la misma política de reinicio. La diferencia no está en lo que se ejecuta, sino en si la definición vive en el historial de tu shell o en un archivo que puedes confirmar, revisar y volver a ejecutar con un solo comando. Fíjate en las comillas alrededor de `"5432:5432"`: de lo contrario YAML interpretaría un `5432:5432` sin comillas como un número sexagesimal (en base 60), uno de esos pequeños fallos que la conversión a mano tiende a introducir.
+La misma imagen, los mismos puertos, el mismo volumen con nombre, la misma política de reinicio. La diferencia no está en lo que se ejecuta, sino en si la definición vive en el historial de tu shell o en un archivo que puedes confirmar, revisar y volver a ejecutar con un solo comando. Fíjate en las comillas alrededor de `"5432:5432"`: los lectores de YAML antiguos convierten un par de números pequeños como `22:22` en un número en base 60, así que entrecomillar todos los puertos es una costumbre segura.
 
 ## En qué destaca docker run
 
-`docker run` gana en todo lo que sea desechable. Quieres un cliente psql de un solo uso, un Redis rápido para trastear, una imagen base en la que entrar para depurar; no quieres escribir un archivo YAML para eso.
+`docker run` gana en todo lo que sea desechable. Quieres un cliente psql de un solo uso, un `redis-cli` durante treinta segundos, una imagen base en la que entrar para depurar; no quieres escribir un archivo YAML para eso.
 
 ```bash
-# trastear con un redis nuevo durante treinta segundos
-docker run --rm -it redis:7-alpine redis-cli
+# hablar con un redis de esta máquina sin instalar el cliente (Docker Desktop)
+docker run --rm -it redis:7-alpine redis-cli -h host.docker.internal
 
 # depurar dentro de una imagen sin dejar nada atrás
 docker run --rm -it -v "$PWD":/work -w /work ubuntu:24.04 bash
@@ -81,7 +85,7 @@ Un archivo de Compose convierte un muro de flags en un documento revisable y en 
 
 ```bash
 docker compose up -d     # arranca todo, en segundo plano
-docker compose down      # detiene y elimina todo
+docker compose down      # detiene y elimina contenedores y redes
 docker compose logs -f   # sigue los logs de cada servicio
 ```
 
@@ -94,12 +98,13 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - DATABASE_URL=postgres://db:5432/app
+      - DATABASE_URL=postgres://postgres:change-me@db:5432/app
     depends_on:
       - db
   db:
     image: postgres:16
     environment:
+      - POSTGRES_PASSWORD=change-me   # la imagen no arranca sin una contraseña
       - POSTGRES_DB=app
 ```
 
@@ -128,7 +133,7 @@ services:
     labels:
       - app=web
     healthcheck:
-      test: "CMD-SHELL redis-cli ping"
+      test: ["CMD-SHELL", "redis-cli ping"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -150,7 +155,7 @@ El bloque healthcheck se expande de vuelta en los flags discretos `--health-*`; 
 
 Una vez que has decidido migrar, la traducción en sí es mecánica: cada flag de `docker run` o tiene una clave en `docker-compose.yml` o no tiene ninguna, y entonces se descarta con un aviso. La equivalencia completa — `-p` a `ports`, `-v` a `volumes`, `--network host` a `network_mode`, los flags `--health-*` a un bloque `healthcheck` y el resto — está escrita con un ejemplo resuelto en **[Cómo convertir un comando docker run a docker-compose.yml](/es/blog/convert-docker-run-to-compose/)**. Lee ese artículo cuando tengas un comando concreto delante; lee este cuando estés decidiendo si conviene convertirlo.
 
-Una advertencia de nivel migración que la tabla de equivalencias no puede expresar: un conversor no debería inventar una sección `networks:` de nivel superior que no pediste. `--network backend` aparece bajo el servicio, exactamente con el nombre indicado. Si `backend` es una red que creaste con `docker network create`, tendrás que declararla tú mismo como `external` en el nivel superior; la herramienta no va a adivinar infraestructura que no escribiste. Esa contención es precisamente el objetivo; un conversor que alucina estructura es peor que uno que solo convierte lo que le diste.
+Una cosa que la tabla no puede mostrar: una red o un volumen con nombre también necesita una entrada de nivel superior, o Compose rechaza el archivo. El conversor la añade. Si `backend` ya existe porque ejecutaste `docker network create`, cambia esa entrada a [`external: true`](https://docs.docker.com/reference/compose-file/networks/#external), o Compose creará una segunda red. Lo mismo vale para un volumen que ya contiene tus datos: sin [`external: true`](https://docs.docker.com/reference/compose-file/volumes/#external), Compose antepone el nombre del proyecto y empieza con uno vacío.
 
 ## Errores frecuentes al migrar
 
@@ -194,6 +199,6 @@ Los valores en línea son visibles en el archivo y en `docker inspect`; un `env_
 
 Hacer esto a mano está bien para un contenedor. Deja de estar bien cuando estás traduciendo un muro de flags `-p`, `-v` y `-e` bajo presión de tiempo y se cuela una lista mal anidada o un puerto sin comillas.
 
-El [conversor Docker Run to Compose](/docker-run-to-compose/) hace la parte mecánica en ambos sentidos: pega un comando `docker run` para obtener el servicio `docker-compose.yml` equivalente, o pega un servicio de Compose para reconstruir la línea de run, incluyendo puertos, volúmenes, environment, redes, capacidades, límites de recursos y healthchecks. Te avisa de los flags y las claves que realmente no se corresponden en lugar de descartarlos en silencio, y se ejecuta por completo en tu navegador, de modo que los comandos que nombran registros privados o llevan variables de entorno con secretos nunca salen de la pestaña.
+El [conversor Docker Run to Compose](/docker-run-to-compose/) hace la parte mecánica en ambos sentidos: pega un solo comando `docker run` (sin `sudo` delante) para obtener el servicio `docker-compose.yml` equivalente, o pega un servicio de Compose para reconstruir la línea de run, incluyendo puertos, volúmenes, environment, redes, capacidades, límites de recursos y healthchecks. Te avisa de los flags y las claves que realmente no se corresponden en lugar de descartarlos en silencio, y se ejecuta por completo en tu navegador, de modo que los comandos que nombran registros privados o llevan variables de entorno con secretos nunca salen de la pestaña.
 
 Migra el comando, lee las advertencias, confirma el archivo.

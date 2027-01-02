@@ -27,6 +27,7 @@
  * │    • `match_re`   → RE2 regex, FULLY ANCHORED (implicit ^…$).              │
  * │    • `matchers:`  → strings like  foo="bar" , foo=~"re" , foo!="x" ,       │
  * │                      foo!~"re"  (also unquoted values).                    │
+ * │    • Label names may be UTF-8:  "my.label"="x"  or  сервис="x" .          │
  * │    • A label that is absent on the alert is treated as the empty string,   │
  * │      so  foo="" / foo=~""  match a missing label and  foo!=""  excludes it.│
  * │                                                                            │
@@ -39,6 +40,12 @@
 
 import yaml from 'js-yaml';
 import { checkRegexSafety, MAX_REGEX_TEXT, re2UnsupportedSyntax } from '../regex-safety';
+import {
+  expandQuotedText,
+  translatePosixClasses,
+  translateTextAnchors,
+  unbalancedBracket,
+} from '../prometheus-relabel-tester/re2-syntax';
 import type {
   Grouping,
   Matcher,
@@ -62,6 +69,8 @@ interface RawRoute {
   group_interval?: unknown;
   repeat_interval?: unknown;
   continue?: unknown;
+  mute_time_intervals?: unknown;
+  active_time_intervals?: unknown;
   routes?: unknown;
 }
 
@@ -79,6 +88,12 @@ function scalarToString(v: unknown): string {
   if (typeof v === 'boolean') return v ? 'true' : 'false';
   if (typeof v === 'number') return String(v);
   return String(v);
+}
+
+/** A route's own receiver, '' when it sets none. `receiver: 123` is the name "123". */
+function ownReceiver(route: RawRoute): string {
+  const name = isRecord(route.receiver) || Array.isArray(route.receiver) ? '' : scalarToString(route.receiver);
+  return name.trim() === '' ? '' : name;
 }
 
 /**
@@ -159,8 +174,9 @@ function describeRegexError(e: unknown): string {
  *     conservative and DOES false-positive on ordinary shapes such as the
  *     domain-suffix matcher `([a-z0-9-]+\.)+eu\.example\.com` — so refusing is
  *     the right call, but refusing QUIETLY is not.
- *  2. Syntax RE2 accepts and JS does not: leading inline flags (handled above)
- *     and `\p{...}` classes. We compile with the `u` flag so a `\p{...}` either
+ *  2. Syntax RE2 accepts and JS does not, or reads differently: leading inline
+ *     flags (handled above), `\A`, `\z`, `\Q…\E` and POSIX classes (rewritten in
+ *     re2-syntax.ts), and `\p{...}` classes. We compile with the `u` flag so a `\p{...}` either
  *     works or throws — WITHOUT `u`, JS reads `\p{Lu}` as the literal text
  *     `p{Lu}`, which is silently backwards from RE2. Because `u` is also
  *     stricter than plain JS in ways RE2 is not (RE2 treats a stray `{name}` as
@@ -169,10 +185,16 @@ function describeRegexError(e: unknown): string {
  *     the silent mis-match we are trying to prevent.
  */
 function compileAnchored(pattern: string): CompiledRegex {
-  if (!checkRegexSafety(pattern).safe) {
+  const { body: raw, flags } = extractLeadingInlineFlags(expandQuotedText(pattern));
+  const posix = translatePosixClasses(translateTextAnchors(raw, flags.includes('m')));
+  const body = posix.pattern;
+  // The guard reads the pattern that will run, not the one that was typed.
+  if (!checkRegexSafety(body).safe) {
     return { ok: false, reason: 'nested-quantifier guard' };
   }
-  const { body, flags } = extractLeadingInlineFlags(pattern);
+  if (posix.unsupported) {
+    return { ok: false, reason: `the class ${posix.unsupported} has no JavaScript form` };
+  }
   const source = `^(?:${body})$`;
   try {
     return { ok: true, re: new RegExp(source, `${flags}u`) };
@@ -248,6 +270,19 @@ function parseMatcherString(raw: string): Matcher | null {
   // Optional surrounding braces, e.g. {foo="bar"} — Alertmanager accepts both.
   const inner = s.replace(/^\{/, '').replace(/\}$/, '').trim();
 
+  // A quoted label name may hold any character, operators included.
+  if (inner.startsWith('"')) {
+    const quoted = /^"((?:[^"\\]|\\.)+)"\s*(=~|!~|!=|=)([\s\S]*)$/.exec(inner);
+    const value = quoted ? unquote(quoted[3]) : null;
+    if (!quoted || value === null) return null;
+    return {
+      name: unquote(`"${quoted[1]}"`) ?? quoted[1],
+      op: quoted[2] as MatcherOp,
+      value,
+      source: 'matchers',
+    };
+  }
+
   // Operator detection, longest token first so `!=`/`=~`/`!~` beat `=`.
   const ops: MatcherOp[] = ['=~', '!~', '!=', '='];
   for (const op of ops) {
@@ -267,9 +302,12 @@ function parseMatcherString(raw: string): Matcher | null {
   return null;
 }
 
-/** A label name is a Prometheus identifier: [a-zA-Z_][a-zA-Z0-9_]*. */
+/**
+ * A label name without quotes: any UTF-8 text except spaces and the characters
+ * Alertmanager reserves (`isReserved` in its matcher lexer, since 0.27).
+ */
 function isValidLabelName(name: string): boolean {
-  return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name);
+  return /^[^\s{}!=~,\\"'`]+$/u.test(name);
 }
 
 /**
@@ -496,6 +534,12 @@ function parseLabels(
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (line === '' || line.startsWith('#')) continue;
+    // `"my.label"="x"`: the name ends at its closing quote.
+    const quoted = /^"((?:[^"\\]|\\.)+)"\s*=([\s\S]*)$/.exec(line);
+    if (quoted) {
+      labels.set(unquote(`"${quoted[1]}"`) ?? quoted[1], unquote(quoted[2]) ?? quoted[2].trim());
+      continue;
+    }
     const eq = line.indexOf('=');
     if (eq <= 0) {
       warnings.push(`Ignored label line without "key=value": "${rawLine.trim()}".`);
@@ -572,18 +616,105 @@ const ROUTE_KEYS = new Set([
   'repeat_interval',
 ]);
 
+/** The names a config defines; null when it has no list, so nothing can be checked. */
+interface Defined {
+  receivers: Set<string> | null;
+  intervals: Set<string> | null;
+  /** Undefined names already reported: each is named once. */
+  reported: Set<string>;
+}
+
+/** The `name:` of each entry of a YAML list. */
+function namesIn(list: unknown): string[] {
+  return Array.isArray(list) ? list.filter(isRecord).map((entry) => scalarToString(entry.name)) : [];
+}
+
+/** The names that stand in a list more than once, each one time. */
+function repeated(names: string[]): Set<string> {
+  const seen = new Set<string>();
+  const twice = new Set<string>();
+  for (const name of names) (seen.has(name) ? twice : seen).add(name);
+  return twice;
+}
+
+/**
+ * Which receivers and time intervals the config defines. Most people paste only
+ * the `route:` block, and then a name cannot be called undefined. A config with
+ * `receivers:` is taken for the whole file, so its interval lists count too.
+ */
+function definedNames(doc: unknown, errors: string[]): Defined {
+  const top: Record<string, unknown> = isRecord(doc) && isRecord(doc.route) ? doc : {};
+  const receivers = 'receivers' in top ? namesIn(top.receivers) : null;
+  const hasIntervals = 'time_intervals' in top || 'mute_time_intervals' in top;
+  for (const name of repeated(receivers ?? [])) {
+    errors.push(`notification config name "${name}" is not unique.`);
+  }
+  return {
+    receivers: receivers && new Set(receivers),
+    intervals:
+      receivers || hasIntervals
+        ? new Set([...namesIn(top.time_intervals), ...namesIn(top.mute_time_intervals)])
+        : null,
+    reported: new Set(),
+  };
+}
+
+/** What Alertmanager accepts on a child route only. */
+function checkRoot(root: RawRoute, errors: string[]): void {
+  if (ownReceiver(root) === '') errors.push('root route must specify a default receiver.');
+  if (root.continue === true) errors.push('cannot have continue in root route.');
+  for (const kind of ['mute', 'active'] as const) {
+    const used = root[`${kind}_time_intervals`];
+    if (Array.isArray(used) && used.length > 0) {
+      errors.push(`root route must not have any ${kind} time intervals.`);
+    }
+  }
+}
+
+/** Receivers and time intervals this route uses and the config does not define. */
+function checkNames(node: RawRoute, isRoot: boolean, where: string, defined: Defined, errors: string[]): void {
+  const check = (kind: 'receiver' | 'time interval', name: string, known: Set<string> | null) => {
+    if (known === null || known.has(name) || defined.reported.has(`${kind} ${name}`)) return;
+    defined.reported.add(`${kind} ${name}`);
+    errors.push(`${where}: undefined ${kind} "${name}" used in route.`);
+  };
+  const receiver = ownReceiver(node);
+  if (receiver !== '') check('receiver', receiver, defined.receivers);
+  if (isRoot) return; // intervals are not allowed there at all
+  for (const used of [node.mute_time_intervals, node.active_time_intervals]) {
+    if (Array.isArray(used)) for (const name of used) check('time interval', scalarToString(name), defined.intervals);
+  }
+}
+
+/** `group_by`: no label twice, and `...` (all labels) only on its own. */
+function checkGroupBy(node: RawRoute, where: string, errors: string[]): void {
+  if (!Array.isArray(node.group_by)) return;
+  const labels = node.group_by.map(scalarToString);
+  const named = labels.filter((l) => l !== '...');
+  if (named.length > 0 && named.length < labels.length) {
+    errors.push(`${where}: cannot have wildcard group_by (\`...\`) and other labels at the same time.`);
+  }
+  for (const name of repeated(named)) errors.push(`${where}: duplicated label "${name}" in group_by.`);
+}
+
 /** Prometheus `model.ParseDuration`: unit-ordered y w d h m s ms, or `0`. */
 const DURATION_RE = /^(?:0|(?:\d+y)?(?:\d+w)?(?:\d+d)?(?:\d+h)?(?:\d+m)?(?:\d+s)?(?:\d+ms)?)$/;
 
 /**
  * Walk the WHOLE tree (Alertmanager validates every route at load, reached or
- * not) and collect the errors that stop it loading: unknown keys, bad
- * durations, unparseable matchers, regexes RE2 rejects, and matchers on the
- * root. Simulating a walk over such a config would show a route the real
+ * not) and collect the errors that stop it loading: unknown keys, bad or zero
+ * durations, unparseable matchers, regexes RE2 rejects, undefined names, and
+ * what is not allowed on the root. Simulating a walk over such a config would show a route the real
  * Alertmanager can never take — an unparseable matcher dropped here turned its
  * route into a catch-all.
  */
-function validateTree(node: RawRoute, isRoot: boolean, where: string, errors: string[]): void {
+function validateTree(
+  node: RawRoute,
+  isRoot: boolean,
+  where: string,
+  defined: Defined,
+  errors: string[],
+): void {
   for (const key of Object.keys(node)) {
     if (!ROUTE_KEYS.has(key)) errors.push(`${where}: unknown field \`${key}\`.`);
   }
@@ -593,22 +724,33 @@ function validateTree(node: RawRoute, isRoot: boolean, where: string, errors: st
     const s = scalarToString(v);
     if (!DURATION_RE.test(s) || s === '') {
       errors.push(`${where}: \`${key}: ${s}\` is not a valid duration (use e.g. 30s, 5m, 4h).`);
+    } else if (key !== 'group_wait' && !/[1-9]/.test(s)) {
+      // `0`, `0s`, `0h0m`: `Route.UnmarshalYAML` in Alertmanager's config.go.
+      errors.push(`${where}: ${key} cannot be zero.`);
     }
   }
+  checkGroupBy(node, where, errors);
   const problems: string[] = [];
   const matchers = collectMatchers(node, problems);
   for (const p of problems) errors.push(`${where}: ${p}`);
   for (const m of matchers) {
     if (m.op !== '=~' && m.op !== '!~') continue;
-    const bad = re2UnsupportedSyntax(m.value);
+    const pattern = expandQuotedText(m.value);
+    const bad = re2UnsupportedSyntax(pattern);
     if (bad) errors.push(`${where}: regex "${m.value}" on \`${m.name}\` uses ${bad}.`);
+    const bracket = unbalancedBracket(pattern);
+    if (bracket) errors.push(`${where}: regex "${m.value}" on \`${m.name}\` does not compile: ${bracket}.`);
   }
   if (isRoot && (matchers.length > 0 || problems.length > 0)) {
     errors.push('root route must not have any matchers.');
   }
+  if (isRoot) checkRoot(node, errors);
+  checkNames(node, isRoot, where, defined, errors);
   const children = Array.isArray(node.routes) ? node.routes : [];
   children.forEach((child, i) => {
-    if (isRecord(child)) validateTree(child as RawRoute, false, `${where} → route #${i + 1}`, errors);
+    if (isRecord(child)) {
+      validateTree(child as RawRoute, false, `${where} → route #${i + 1}`, defined, errors);
+    }
   });
 }
 
@@ -640,10 +782,7 @@ function walk(
   out: RouteMatch[],
 ): void {
   // Resolve receiver + grouping inherited at this node.
-  const receiver =
-    typeof node.receiver === 'string' && node.receiver.trim() !== ''
-      ? node.receiver
-      : parentReceiver;
+  const receiver = ownReceiver(node) || parentReceiver;
   const grouping = inheritGrouping(parentGrouping, node);
 
   // Compute THIS node's own matchers exactly once. The same array is reused for
@@ -736,9 +875,8 @@ function nodeOwnMatchers(node: RawRoute, warnings: string[]): Matcher[] {
  * else a compact rendering of its first matcher, else `route #N`.
  */
 function childLabelOf(child: RawRoute, index: number, matchers: Matcher[]): string {
-  if (typeof child.receiver === 'string' && child.receiver.trim() !== '') {
-    return child.receiver;
-  }
+  const receiver = ownReceiver(child);
+  if (receiver !== '') return receiver;
   if (matchers.length > 0) {
     const m = matchers[0];
     return `${m.name}${m.op}${m.value}`;
@@ -796,7 +934,8 @@ export function matchRoute(
 
   // 2b. Refuse a config Alertmanager itself would refuse to load.
   const loadErrors: string[] = [];
-  validateTree(root, true, 'root', loadErrors);
+  const defined = definedNames(doc, loadErrors);
+  validateTree(root, true, 'root', defined, loadErrors);
   if (loadErrors.length > 0) {
     return {
       ok: false,
@@ -821,8 +960,7 @@ export function matchRoute(
   // 4. The root receiver/grouping are the inheritance baseline. The root is
   //    always entered regardless of its own matchers (it is the catch-all), so
   //    we seed inheritance from it without testing it for a match.
-  const rootReceiver =
-    typeof root.receiver === 'string' ? root.receiver : '';
+  const rootReceiver = ownReceiver(root);
   const rootGrouping = inheritGrouping({}, root);
 
   const out: RouteMatch[] = [];
@@ -834,16 +972,6 @@ export function matchRoute(
       error: `Internal error while walking the route tree: ${String(e)}`,
       warnings,
     };
-  }
-
-  // 5. Flag any terminal match that resolved to no receiver — a real
-  //    misconfiguration (Alertmanager requires the root to set one).
-  for (const m of out) {
-    if (m.receiver.trim() === '') {
-      warnings.push(
-        `Route path "${m.path.join(' → ')}" resolved to NO receiver. Alertmanager requires the root route to set a default \`receiver:\`.`,
-      );
-    }
   }
 
   return { ok: true, matches: out, warnings };

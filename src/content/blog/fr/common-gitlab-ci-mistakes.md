@@ -2,6 +2,7 @@
 title: "7 erreurs courantes dans .gitlab-ci.yml et leurs correctifs"
 description: "Les erreurs de .gitlab-ci.yml qui font passer les pipelines au rouge : stages non déclarés, jobs sans script, needs et rules cassés, mauvais usage des ancres."
 pubDate: 2026-06-12
+updatedDate: 2027-01-02
 tags: ["gitlab-ci","ci-cd","yaml"]
 lang: fr
 translationOf: "common-gitlab-ci-mistakes"
@@ -29,7 +30,7 @@ release-job:
     - make release
 ```
 
-GitLab rejette ceci avec un message du genre `chosen stage release does not exist; available stages are .pre, build, test, .post`. Le `stage:` d'un job doit correspondre à l'un des noms de votre liste `stages:` de premier niveau — ou à l'un des cinq stages implicites que GitLab fournit toujours : `.pre`, `build`, `test`, `deploy` et `.post`.
+GitLab rejette ceci avec un message du genre `chosen stage release does not exist; available stages are .pre, build, test, .post`. Le `stage:` d'un job doit correspondre à l'un des noms de votre liste `stages:` de premier niveau. [Seuls `.pre` et `.post` sont toujours disponibles](https://docs.gitlab.com/ci/yaml/#stages). `build`, `test` et `deploy` sont les valeurs par défaut quand vous n'écrivez pas de liste.
 
 Il existe une version plus discrète de ce bug. Un job sans aucun `stage:` prend par défaut la valeur `test`. Si vous avez déclaré une liste `stages:` personnalisée qui n'inclut pas `test`, ce job n'a nulle part où s'exécuter et GitLab renvoie la même erreur. Le correctif est identique dans les deux cas — déclarer le stage :
 
@@ -56,7 +57,7 @@ empty-job:
   # no script, run, trigger, or extends
 ```
 
-Cela produit l'erreur de job GitLab CI sans script — `job config should implement a script: or a trigger: keyword`. Un job visible doit *faire* quelque chose. Il existe exactement quatre façons d'y répondre : exécuter des commandes avec `script:` (ou le plus récent `run:`), démarrer un pipeline en aval avec `trigger:`, ou hériter de l'une d'elles depuis ailleurs via `extends:`. Un job qui n'a aucune des quatre est rejeté.
+Cela produit l'erreur de job GitLab CI sans script — [`config should implement the script:, run:, or trigger: keyword`](https://gitlab.com/gitlab-org/gitlab/-/blob/master/lib/gitlab/ci/config/entry/jobs.rb). Un job visible doit *faire* quelque chose. Il existe exactement quatre façons d'y répondre : exécuter des commandes avec `script:` (ou le plus récent `run:`), démarrer un pipeline en aval avec `trigger:`, ou hériter de l'une d'elles depuis ailleurs via `extends:`. Un job qui n'a aucune des quatre est rejeté.
 
 La confusion qui en est à l'origine vient du bloc global/default. Les équipes définissent un `before_script:` ou une section `default:` et supposent qu'un job en hérite une *commande*. Ce n'est pas le cas. `before_script` s'exécute *autour* de votre script ; il n'est pas le script. `default:` fournit des valeurs par défaut pour des clés comme `image:` et `cache:`, mais il ne donne pas au job une surface exécutable. Le job a toujours besoin de son propre `script:` (ou d'un `trigger`, `run` ou `extends`) :
 
@@ -101,7 +102,7 @@ test:
   script: make test
 ```
 
-La même règle s'applique à `dependencies:`. Chaque dépendance d'artefact que vous listez doit nommer un job qui existe réellement, sinon le téléchargement échoue à l'exécution.
+La même règle s'applique à `dependencies:`. Chaque dépendance d'artefact que vous listez doit nommer un job qui existe réellement, sinon [GitLab rejette le fichier](https://gitlab.com/gitlab-org/gitlab/-/blob/master/lib/gitlab/ci/yaml_processor.rb).
 
 ## 4. des rules qui ne correspondent jamais (ou toujours) — et le mélange only/except avec rules
 
@@ -118,7 +119,7 @@ Deux erreurs liées aux rules et à extends de GitLab CI sont concentrées dans 
 
 ![Court extrait cassé de .gitlab-ci.yml avec des bulles d'annotation rouges pointant vers un stage non déclaré, un job sans script et une mauvaise référence needs](/blog/common-gitlab-ci-mistakes-diagram.svg)
 
-L'autre moitié de cette catégorie relève de la logique, et elle est plus difficile à repérer parce que le YAML est valide. Une rule dont le `if:` référence une variable vide sur la branche qui vous intéresse ne correspond jamais, silencieusement, et le job ne s'exécute jamais. Une rule sans condition correspond toujours. Et `rules:` ne peut pas être combiné avec les anciens mots-clés `only:`/`except:` dans le même job — GitLab renvoie une erreur si vous utilisez les deux. `only`/`except` fonctionnent toujours, mais ils ne sont plus activement développés ; les nouveaux pipelines devraient donc se standardiser sur `rules`. Écrivez `rules` comme une liste, chaque élément portant sa condition et son `when` :
+L'autre moitié de cette catégorie relève de la logique, et elle est plus difficile à repérer parce que le YAML est valide. Une rule dont le `if:` référence une variable vide sur la branche qui vous intéresse ne correspond jamais, silencieusement, et le job ne s'exécute jamais. Une rule sans condition correspond toujours. Et `rules:` ne peut pas être combiné avec les anciens mots-clés `only:`/`except:` dans le même job — GitLab renvoie une erreur si vous utilisez les deux. `only`/`except` fonctionnent toujours, mais [GitLab les a déclarés obsolètes](https://docs.gitlab.com/ci/yaml/deprecated_keywords/) ; les nouveaux pipelines devraient donc se standardiser sur `rules`. Écrivez `rules` comme une liste, chaque élément portant sa condition et son `when` :
 
 ```yaml
 deploy:
@@ -177,7 +178,7 @@ GitLab prend en charge à la fois les ancres YAML (`&name` / `*name` avec la cl�
 
 Ce qui tourne mal :
 
-- **Oublier le point.** Si votre template s'appelle `deploy_template:` sans le point initial, GitLab le traite comme un vrai job — et un vrai job sans script (juste une cible d'ancre) déclenche l'erreur de job sans script de l'erreur numéro deux.
+- **Oublier le point.** Si votre template s'appelle `deploy_template:` sans le point initial, GitLab le traite comme [un vrai job](https://docs.gitlab.com/ci/jobs/#hide-a-job). S'il a un script, il s'exécute dans chaque pipeline ; sinon, vous obtenez l'erreur de job sans script de l'erreur numéro deux.
 - **Les ancres ne traversent pas les fichiers.** Une ancre YAML est locale à un seul document. Si vous faites un `include:` d'un autre fichier et que vous tentez de référencer une ancre qui y est définie, elle ne sera pas résolue. `extends:` est le choix sûr entre fichiers ; tournez-vous vers lui lorsque la réutilisation s'étend sur des includes.
 - **Une clé de fusion ne peut pas être partiellement surchargée comme vous le croyez.** `<<:` effectue une fusion superficielle : redéclarer une clé imbriquée remplace tout le sous-arbre au lieu de fusionner dedans.
 
@@ -223,6 +224,6 @@ Six de ces sept erreurs sont structurelles — elles résident dans la manière 
 
 Le [GitLab CI Validator](/gitlab-ci-validator/) exécute ces contrôles dans votre navigateur. Collez un `.gitlab-ci.yml` : il parse le YAML, puis signale les problèmes structurels ci-dessus — un stage non déclaré, un job sans `script`/`run`/`trigger`/`extends`, des références `needs`/`dependencies`/`extends` qui pointent vers des jobs inexistants, un `when:` invalide, un `rules:` qui n'est pas une liste, des `only`/`except` hérités, et de mauvaises formes d'`image`/`services` — chacun avec la ligne et un correctif concret. Rien n'est téléversé ; tout le contrôle se fait côté client, vous pouvez donc l'exécuter sur des pipelines privés et une configuration de runner propriétaire sans rien envoyer où que ce soit.
 
-Si vos pipelines tournent aussi sur GitHub, la même idée d'« avant de pousser » s'applique aux workflows — notre tour d'horizon des [mauvaises configurations de sécurité de GitHub Actions](/blog/github-actions-security-misconfigurations/) couvre les équivalents côté GitHub, des permissions de token trop larges aux actions tierces non épinglées.
+Si vos pipelines tournent aussi sur GitHub, la même idée d'« avant de pousser » s'applique aux workflows — notre tour d'horizon des [mauvaises configurations de sécurité de GitHub Actions](/fr/blog/github-actions-security-misconfigurations/) couvre les équivalents côté GitHub, des permissions de token trop larges aux actions tierces non épinglées. Si un job GitHub s'exécute alors que sa condition semble fausse, lisez pourquoi [un `if:` peut être toujours vrai](/fr/blog/github-actions-if-condition-always-true/).
 
 Un pipeline rouge qui n'a jamais tourné est l'échec le moins coûteux possible à prévenir. Détectez les erreurs structurelles avant le commit, et le seul rouge que vous verrez sera celui d'un test qui a réellement échoué.

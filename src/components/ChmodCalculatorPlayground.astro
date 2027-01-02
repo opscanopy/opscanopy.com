@@ -10,6 +10,10 @@
  * Copy all, a shareable #m=<octal> deep link and saved snapshots of the
  * octal value.
  *
+ * Under the result sits the umask block: one field, what new files and folders
+ * get, and the umask for the mode in the matrix. It is not part of the link, the
+ * snapshot or the address (../lib/chmod-calculator/umask, lazy like the engine).
+ *
  * Built on the playground kit (src/components/playground/*): ExampleChips,
  * RunHint, SnapshotBar, ResultPanel (figure cap, live summary, copy status)
  * and CopyButton. The results container stays here, seeded with
@@ -26,6 +30,7 @@
 import { examples } from '../lib/chmod-calculator/examples';
 import { parseOctal } from '../lib/chmod-calculator/engine';
 import { resultHtml, summaryText, EMPTY_HTML } from '../lib/chmod-calculator/render';
+import { fromUmask, umaskResultHtml, umaskSummaryText, wayBackText } from '../lib/chmod-calculator/umask';
 import ExampleChips from './playground/ExampleChips.astro';
 import RunHint from './playground/RunHint.astro';
 import SnapshotBar from './playground/SnapshotBar.astro';
@@ -54,6 +59,10 @@ const seedHtml = seedResult && seedResult.valid ? resultHtml(seedResult) : EMPTY
 const seedSummary = seedResult && seedResult.valid ? summaryText(seedResult) : '';
 const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.octal, ariaLabel: ex.label }));
 const seedIdx = seedInput !== undefined ? examples.findIndex((ex) => ex.octal === seedInput) : -1;
+
+/** The umask most systems start with. */
+const seedUmask = fromUmask(0o022);
+const seedWayBack = seedResult?.valid && seedResult.octal ? wayBackText(seedResult.octal) : '';
 
 const ROWS = [
   { key: 'user', label: 'Owner' },
@@ -109,7 +118,7 @@ const SPECIAL = [
       <div class="chmod-special mt-3" role="group" aria-label="Special bits">
         {
           SPECIAL.map((s) => (
-            <label class="chmod-check" for={`chmod-${s.key}`}>
+            <label class="chmod-check check-row" for={`chmod-${s.key}`}>
               <input
                 id={`chmod-${s.key}`}
                 type="checkbox"
@@ -182,6 +191,39 @@ const SPECIAL = [
           static HTML; the client replaces it with the same markup on boot. */}
       <div id="chmod-results" class="chmod-results" set:html={seedHtml} data-results></div>
     </ResultPanel>
+
+    {/* ── umask: what new files and folders get ────────────────────────── */}
+    <div class="px-4 py-4 sm:px-5" role="group" aria-labelledby="chmod-umask-title">
+      <span id="chmod-umask-title" class="eyebrow chmod-block-label">New files and folders (umask)</span>
+      <div class="chmod-umask-field">
+        <label class="chmod-field-label" for="chmod-umask">umask</label>
+        <input
+          id="chmod-umask"
+          class="chmod-input code-mono"
+          type="text"
+          spellcheck="false"
+          autocapitalize="off"
+          autocorrect="off"
+          autocomplete="off"
+          enterkeyhint="done"
+          placeholder="022"
+          value={seedUmask.octal}
+          aria-describedby="chmod-umask-hint chmod-input-live"
+        />
+      </div>
+      <p id="chmod-umask-hint" class="chmod-hint caption text-mute">
+        The permissions your shell or service takes away from everything it creates.
+      </p>
+      <p id="chmod-umask-summary" class="chmod-umask-summary code-mono" role="status">{umaskSummaryText(seedUmask)}</p>
+      <div id="chmod-umask-results" set:html={umaskResultHtml(seedUmask)} data-results></div>
+      <p id="chmod-umask-back" class="chmod-umask-text" hidden={seedWayBack === ''}>{seedWayBack}</p>
+      <p class="chmod-umask-text">
+        New files never get the execute bit from a umask. Programs create files with at most <span class="code-mono">666</span>, and a umask can only take permissions away. Run <span class="code-mono">chmod +x</span> afterwards.
+      </p>
+      <p class="chmod-hint caption text-mute">
+        Some programs set their own umask: <span class="code-mono">ssh-keygen</span> creates a private key with <span class="code-mono">600</span>. A default ACL on the folder replaces the umask.
+      </p>
+    </div>
   </div>
 </section>
 
@@ -324,6 +366,28 @@ const SPECIAL = [
   }
   .chmod-hint .code-mono {
     font-size: 12px;
+  }
+
+  /* ── umask block (on paper, so its rows keep the light rules below) ──── */
+  .chmod-umask-field {
+    max-width: 320px;
+  }
+  .chmod-umask-summary {
+    margin: 12px 0 8px;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--color-body);
+  }
+  .chmod-umask-text {
+    margin-top: 12px;
+    max-width: 44rem;
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--color-body);
+    text-wrap: pretty;
+  }
+  .chmod-umask-text .code-mono {
+    font-size: 13px;
   }
 
   .chmod-results {
@@ -542,6 +606,7 @@ const SPECIAL = [
   import { syncChipsByInput, clearChips, CHIP_SELECTOR } from '../lib/playground-kit/chips';
   import { wireSnapshotUI } from '../lib/tool-state/wire';
   import type { Perm, Special, ChmodState, ChmodResult } from '../lib/chmod-calculator/types';
+  import type * as UmaskModule from '../lib/chmod-calculator/umask';
 
   type EngineModule = {
     parseOctal: (input: string) => ChmodResult;
@@ -552,6 +617,8 @@ const SPECIAL = [
 
   const ROOT_SEL = '.chmod-pg';
   const DEBOUNCE_MS = 140;
+  /** Idle time before a half-typed umask is called wrong. */
+  const ERROR_IDLE_MS = 600;
 
   function boot(): void {
     document.querySelectorAll<HTMLElement>(ROOT_SEL).forEach((root) => {
@@ -598,6 +665,10 @@ const SPECIAL = [
     const snapSaveBtn = el<HTMLButtonElement>(root, '#chmod-snap-save');
     const snapSelect = el<HTMLSelectElement>(root, '#chmod-snap-select');
     const snapDeleteBtn = el<HTMLButtonElement>(root, '#chmod-snap-delete');
+    const umaskInput = el<HTMLInputElement>(root, '#chmod-umask');
+    const umaskResults = el<HTMLElement>(root, '#chmod-umask-results');
+    const umaskSummary = el<HTMLElement>(root, '#chmod-umask-summary');
+    const umaskBack = el<HTMLElement>(root, '#chmod-umask-back');
     if (
       !octalInput ||
       !symbolicInput ||
@@ -608,7 +679,11 @@ const SPECIAL = [
       !copyStatus ||
       !snapSaveBtn ||
       !snapSelect ||
-      !snapDeleteBtn
+      !snapDeleteBtn ||
+      !umaskInput ||
+      !umaskResults ||
+      !umaskSummary ||
+      !umaskBack
     ) {
       return;
     }
@@ -621,8 +696,12 @@ const SPECIAL = [
     wireCopyButtons(root, { status: copyStatus });
 
     let engine: EngineModule;
+    let umask: typeof UmaskModule;
     try {
-      engine = (await import('../lib/chmod-calculator/engine')) as unknown as EngineModule;
+      [engine, umask] = await Promise.all([
+        import('../lib/chmod-calculator/engine') as Promise<EngineModule>,
+        import('../lib/chmod-calculator/umask'),
+      ]);
     } catch (err) {
       renderError(
         resultsBox,
@@ -700,6 +779,7 @@ const SPECIAL = [
         location.origin + location.pathname + location.search + hashState.build(result.octal!);
       copyAllBtn!.hidden = false;
       copyAllBtn!.dataset.copy = buildCopyAll(result);
+      setWayBack(umask.wayBackText(result.octal!));
 
       if (userInitiated) writeHash(result.octal ?? null);
     }
@@ -712,7 +792,14 @@ const SPECIAL = [
       copyAllBtn!.hidden = true;
       copyAllBtn!.dataset.copy = '';
       renderError(resultsBox!, summaryEl!, message);
+      setWayBack('');
       if (userInitiated) writeHash(null);
+    }
+
+    /** The umask for the mode in the matrix; no line while that mode is broken. */
+    function setWayBack(text: string): void {
+      umaskBack!.textContent = text;
+      umaskBack!.hidden = text === '';
     }
 
     /* ------------------------------------------------------------------ */
@@ -787,6 +874,75 @@ const SPECIAL = [
         evalMatrix(true);
       });
     });
+
+    /* ------------------------------------------------------------------ */
+    /* umask: its own field and rows. Never touches the address, the link,  */
+    /* the snapshots or the calculator above.                               */
+    /* ------------------------------------------------------------------ */
+
+    let umaskTimer: number | undefined;
+    let umaskErrorTimer: number | undefined;
+
+    function setUmaskError(on: boolean): void {
+      umaskInput!.classList.toggle('chmod-input--error', on);
+      umaskInput!.setAttribute('aria-invalid', on ? 'true' : 'false');
+      umaskInput!.setAttribute(
+        'aria-describedby',
+        `${on ? 'chmod-umask-error ' : ''}chmod-umask-hint chmod-input-live`,
+      );
+    }
+
+    /**
+     * Draw the rows only when they change, and give the focus back to the same
+     * copy button: Tab out of the field lands there just before a late redraw.
+     */
+    let umaskHtml = '';
+    function setUmaskRows(html: string): void {
+      if (html === umaskHtml) return;
+      umaskHtml = html;
+      const buttons = (): HTMLButtonElement[] => Array.from(umaskResults!.querySelectorAll('button'));
+      const focused = buttons().findIndex((button) => button === document.activeElement);
+      umaskResults!.innerHTML = html;
+      if (focused >= 0) buttons()[focused]?.focus();
+    }
+
+    /** `calm` holds an error back until the visitor pauses, leaves or presses Enter. */
+    function evalUmask(calm: boolean): void {
+      window.clearTimeout(umaskTimer);
+      window.clearTimeout(umaskErrorTimer);
+      const parsed = umask.parseUmask(umaskInput!.value);
+      if (parsed.valid) {
+        const result = umask.fromUmask(parsed.mask);
+        setUmaskError(false);
+        setUmaskRows(umask.umaskResultHtml(result, parsed.note));
+        umaskSummary!.textContent = umask.umaskSummaryText(result);
+        return;
+      }
+      if (parsed.empty) {
+        setUmaskError(false);
+        setUmaskRows(umask.UMASK_EMPTY_HTML);
+        umaskSummary!.textContent = '';
+        return;
+      }
+      if (calm) {
+        umaskErrorTimer = window.setTimeout(() => evalUmask(false), ERROR_IDLE_MS);
+        return;
+      }
+      setUmaskRows(umask.umaskErrorHtml(parsed.error));
+      umaskSummary!.textContent = `Invalid — ${parsed.error}`;
+      setUmaskError(true);
+    }
+
+    umaskInput.addEventListener('input', () => {
+      window.clearTimeout(umaskTimer);
+      window.clearTimeout(umaskErrorTimer);
+      umaskTimer = window.setTimeout(() => evalUmask(true), DEBOUNCE_MS);
+    });
+    // After the focus has moved, so that setUmaskRows can see where it went.
+    umaskInput.addEventListener('change', () => window.setTimeout(() => evalUmask(false), 0));
+    wireRunKeys(umaskInput, () => evalUmask(false));
+    // The server rendered the default; a browser may have put back another value.
+    if (umaskInput.value !== umaskInput.defaultValue) evalUmask(false);
 
     function clearActiveChips(): void {
       clearChips(chipsWrap);

@@ -1,6 +1,6 @@
 /**
  * regex-safety — lightweight, dependency-free guards for user-supplied
- * regular expressions that run on the main thread (the regex playground).
+ * regular expressions. They are the first check, before anything is matched.
  *
  * Two concerns:
  *   1. checkRegexSafety(pattern) — a static heuristic that flags the classic
@@ -8,13 +8,11 @@
  *      (a+)+, (.*)*, ([a-z]*)+, (a|a)*). It is intentionally conservative and
  *      cheap; it does NOT execute the regex.
  *   2. MAX_REGEX_TEXT — a hard cap on the size of the subject text, so even a
- *      "safe-looking" pattern cannot be fed a multi-megabyte haystack and hang
- *      the tab.
+ *      "safe-looking" pattern cannot be fed a multi-megabyte haystack.
  *
- * NOTE: a heuristic can never catch every pathological pattern. The bulletproof
- * follow-up is to run the match inside a Web Worker behind a hard wall-clock
- * timeout and terminate the worker if it overruns. This module is the
- * cheap-and-good-enough first line of defense.
+ * The second check is the clock: the testers that use these guards evaluate in
+ * a Web Worker with a time limit (`src/lib/eval-worker/`). A heuristic answers
+ * at once and can name the construct; the limit covers every other pattern.
  */
 
 /** Maximum number of characters of subject text we will run a regex against. */

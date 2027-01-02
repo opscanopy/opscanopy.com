@@ -2,6 +2,7 @@
 title: "Unit-Tests für Loki-Alert-Regeln: die promtool-Lücke"
 description: "Prometheus hat promtool test rules. Loki hat nichts Vergleichbares. Warum das Testen von LogQL-Alert-Regeln wichtig ist und wie Sie die Lücke heute schließen."
 pubDate: 2026-04-15
+updatedDate: 2027-01-02
 tags: ["loki", "observability", "testing"]
 lang: de
 translationOf: "unit-testing-loki-alert-rules"
@@ -44,23 +45,19 @@ tests:
   - name: panic in api logs fires PanicDetected
     # Synthetic log streams replayed through the LogQL engine.
     input_streams:
-      - labels: '{app="api", env="prod"}'
-        entries:
-          - { ts: "2026-06-08T10:00:30Z", line: "level=info msg=ok" }
-          - { ts: "2026-06-08T10:01:10Z", line: "level=error msg=panic: nil map" }
-          - { ts: "2026-06-08T10:02:40Z", line: "level=error msg=panic: nil map" }
-
-    # Evaluate the rule group at this instant.
-    eval_time: 2026-06-08T10:05:00Z
+      - stream: { app: api, env: prod }
+        logs:
+          - "30s    level=info msg=ok"
+          - "1m10s  level=error msg=panic: nil map"
+          - "2m40s  level=error msg=panic: nil map"
 
     alert_rule_test:
-      - alertname: PanicDetected
+      # Evaluate the rule group at this point, counted from zero.
+      - eval_time: 5m
+        alertname: PanicDetected
         # What we expect the ruler to emit at eval_time.
         exp_alerts:
-          - exp_labels:
-              app: api
-              env: prod
-              severity: critical
+          - exp_labels: { app: api, env: prod, severity: critical }
             exp_annotations:
               summary: "Panic detected in api"
 ```
@@ -81,13 +78,13 @@ groups:
           summary: "Panic detected in {{ $labels.app }}"
 ```
 
-Zusammengelesen besagt der Test: Bei zwei Panic-Zeilen im Fünf-Minuten-Fenster vor `10:05` sollte der Ausdruck `count_over_time(...) > 1` wahr sein, und der Ruler sollte einen `PanicDetected`-Alert ausgeben, der `severity=critical` sowie die Labels `app`/`env` aus dem Stream trägt. Ändern Sie den Input auf eine einzige Panic-Zeile oder verschieben Sie einen Eintrag außerhalb des `[5m]`-Fensters, und `exp_alerts` wird leer – der Test sichert nun sowohl den auslösenden als auch den nicht-auslösenden Fall ab.
+Zusammengelesen besagt der Test: Bei zwei Panic-Zeilen in den fünf Minuten vor `5m` sollte der Ausdruck `count_over_time(...) > 1` wahr sein, und der Ruler sollte einen `PanicDetected`-Alert ausgeben, der `severity=critical` sowie die Labels `app`/`env` aus dem Stream trägt. Ändern Sie den Input auf eine einzige Panic-Zeile oder verschieben Sie einen Eintrag außerhalb des `[5m]`-Fensters, und der Alert löst nicht mehr aus. Dieser Test schlägt dann mit „Expected 1 alert(s), but 0 fired." fehl (ein Alert erwartet, keiner ausgelöst). Schreiben Sie diesen Fall als zweiten Test mit `exp_alerts: []`, dann sichern Sie sowohl den auslösenden als auch den nicht-auslösenden Fall ab.
 
 Das ist die Form, die jedes Team, das im Loki-Tracker danach gefragt hat, immer wieder beschreibt – siehe die langlaufenden Anfragen in den Loki-Issues [#7655](https://github.com/grafana/loki/issues/7655) und [#16659](https://github.com/grafana/loki/issues/16659), wo die Community wiederholt darauf hingewiesen hat, dass ein Unit-Test im promtool-Stil für LogQL-Regeln schlicht noch nicht existiert.
 
 ## Die Lücke heute schließen
 
-Sie müssen nicht darauf warten, dass Upstream dies ausliefert. **AlertLint** führt genau diese Testschleife in Ihrem Browser aus: Fügen Sie Ihre Loki-Alerting- und Recording-Regeln ein, definieren Sie `input_streams`, deklarieren Sie Ihre `exp_alerts` und verifizieren Sie Bestehen oder Fehlschlag, bevor die Regel jemals den Ruler erreicht. Alles wird clientseitig ausgewertet – Ihre Regeln und Logs verlassen das Gerät nie –, sodass Sie es in Ihr Review einbinden können, ohne Infrastruktur anzufassen oder Daten irgendwohin zu senden.
+Sie müssen nicht darauf warten, dass Upstream dies ausliefert. **AlertLint** führt diese Schleife für den üblichen Fall in Ihrem Browser aus: Stream-Selektoren, Line-Filter, `count_over_time` oder `rate`, `sum by` und ein Schwellenwert. Parser wie `| logfmt` und Verhältnisse werden noch nicht unterstützt, und das sagt es auch. Fügen Sie Ihre Loki-Alerting- und Recording-Regeln ein, definieren Sie `input_streams`, deklarieren Sie Ihre `exp_alerts` und verifizieren Sie Bestehen oder Fehlschlag, bevor die Regel jemals den Ruler erreicht. Alles wird clientseitig ausgewertet – Ihre Regeln und Logs verlassen das Gerät nie –, sodass Sie es in Ihr Review einbinden können, ohne Infrastruktur anzufassen oder Daten irgendwohin zu senden.
 
 Wenn Sie jemals einen Loki-Alert ausgeliefert und gehofft haben, dass er funktioniert, ist dies der fehlende Schritt.
 

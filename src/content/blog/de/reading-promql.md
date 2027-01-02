@@ -2,6 +2,7 @@
 title: "Wie man eine PromQL-Abfrage liest"
 description: "Eine PromQL-Abfrage liest man von innen nach außen, nicht von links nach rechts. Die vier Schichten – Selektoren, Bereiche, Funktionen, Aggregationen – erklärt."
 pubDate: 2026-06-08
+updatedDate: 2027-01-02
 tags: ["promql", "prometheus", "observability"]
 lang: de
 translationOf: "reading-promql"
@@ -111,9 +112,10 @@ In einfachen Worten: **die p99-Request-Latenz pro Route über die letzten 5 Minu
 ## Ein paar Fallen, die man kennen sollte
 
 - **Aggregieren vor dem Raten.** `rate(sum(...))` ist fast immer ein Fehler. Berechnen Sie zuerst die `rate`, dann `sum` – Counter über Resets hinweg zu summieren, ergibt Unsinn. Die korrekte Form ist `sum(rate(...))`.
-- **`le` weglassen.** `histogram_quantile` benötigt das `le`-Label intakt, daher muss Ihre `by (...)`-Klausel es enthalten.
-- **Vergleiche filtern, sie färben nicht nur.** `rate(...)[5m]) > 0` liefert keine Booleans zurück – es *verwirft* jede Series, bei der die Bedingung falsch ist. So bauen Sie Alert-Ausdrücke.
+- **`le` weglassen.** `histogram_quantile` über ein klassisches Histogramm benötigt das `le`-Label intakt, daher muss Ihre `by (...)`-Klausel es enthalten. Native Histogramme haben kein `le`-Label ([Prometheus-Dokumentation](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile)).
+- **Vergleiche filtern, sie färben nicht nur.** `rate(...[5m]) > 0` liefert keine Booleans zurück (außer Sie schreiben [`> bool 0`](https://prometheus.io/docs/prometheus/latest/querying/operators/#comparison-binary-operators)) – es *verwirft* jede Series, bei der die Bedingung falsch ist. So bauen Sie Alert-Ausdrücke.
 - **Instant- vs. Range-Verwechslung.** Einen Instant Vector dort zu übergeben, wo eine Funktion einen Range Vector erwartet (oder umgekehrt), ist der häufigste Parse-Fehler. Wenn eine Funktion sich beschwert, prüfen Sie Ihre Klammern.
+- **Eine Abfrage debuggen, die nie gelaufen ist.** Wenn jedes Panel eines Dashboards leer ist und `Datasource ${DS_PROMETHEUS} was not found` meldet (Datasource nicht gefunden), ist nicht das PromQL das Problem: Im Dashboard-JSON steht noch ein Export-Platzhalter, wo eine Datasource-uid stehen sollte. [Diesem Fehler ist ein eigener Beitrag gewidmet](/de/blog/grafana-datasource-was-not-found/).
 
 ## Jede Abfrage in Sekunden entschlüsseln
 

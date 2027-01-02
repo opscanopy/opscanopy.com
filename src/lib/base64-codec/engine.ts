@@ -10,6 +10,7 @@
  * input — bad input returns { valid:false, error } so callers can render a
  * friendly message.
  */
+import { goBase64ErrorAt } from './go-base64';
 import type { Base64Mode, Base64Result } from './types';
 
 const STD = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -63,7 +64,7 @@ function bytesToBase64(bytes: Uint8Array): string {
  * Decode a standard-alphabet, properly-padded base64 string to bytes.
  * Returns null on any malformed input (never throws).
  */
-function base64ToBytes(s: string): Uint8Array | null {
+export function base64ToBytes(s: string): Uint8Array | null {
   if (s.length % 4 !== 0) return null;
   const groups = s.length / 4;
   // Count trailing '=' padding (0, 1 or 2; only allowed in the final group).
@@ -173,5 +174,10 @@ export function convert(input: string, mode: Base64Mode, urlSafe: boolean): Base
   if (repadded) notes.push('padding restored');
   const note = notes.length ? notes.join('; ') + '.' : undefined;
 
-  return { valid: true, output, bytes: bytes.length, note };
+  // This tool is more generous than Kubernetes, and somebody who checks the
+  // value of a Secret must know it. "URL-safe" ticked says: meant that way.
+  const at = urlSafe ? -1 : goBase64ErrorAt(raw.trim());
+  const strictError = at < 0 ? undefined : `Kubernetes and Go refuse this value: illegal base64 data at input byte ${at}.`;
+
+  return { valid: true, output, bytes: bytes.length, note, strictError };
 }

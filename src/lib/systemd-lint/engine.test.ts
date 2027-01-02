@@ -1296,8 +1296,8 @@ ExecStart=backup.sh
     expect(finding.severity).toBe('warning');
     expect(finding.title).toBe('ExecStart=backup.sh does not start with “/”.');
     expect(finding.detail).toBe(
-      'Exec* lines are not run through a shell, so the command is not looked up in $PATH and not ' +
-        'resolved against WorkingDirectory=.',
+      'systemd does not use your $PATH here. It looks for a bare name in its own fixed list of folders, such as ' +
+        '/usr/local/bin and /usr/bin. A program in any other folder, for example in /opt, is not found.',
     );
   });
 
@@ -1602,7 +1602,7 @@ describe('lint — caps are stated, never silent', () => {
 
   // Regression (frozen tab): the caps used to bound the OUTPUT but not the WORK.
   // Telling a typo from a merely unrecognised name costs a Damerau-Levenshtein
-  // sweep over all 439 known names, and it ran for every assignment even after
+  // sweep over all 440 known names, and it ran for every assignment even after
   // both of the rules that could show the answer were capped — a 199,000-character
   // paste of non-unit `KEY=value` lines (a `systemctl show` dump, an `.env`) stalled
   // the main thread for 20 s, INSIDE the input limit the page advertises as the
@@ -1772,8 +1772,8 @@ describe('the counts the page quotes', () => {
     expect([...emitted].sort()).toEqual([...CHECK_IDS].sort());
   });
 
-  it('knows 439 directive names across 5 checked and 6 unchecked sections', () => {
-    expect(ALL_DIRECTIVE_NAMES).toHaveLength(439);
+  it('knows 440 directive names across 5 checked and 6 unchecked sections', () => {
+    expect(ALL_DIRECTIVE_NAMES).toHaveLength(440);
     expect(CHECKED_SECTIONS).toEqual(['Unit', 'Install', 'Service', 'Timer', 'Socket']);
     expect(UNCHECKED_SECTIONS).toHaveLength(6);
     expect(Object.keys(CALENDAR_SHORTHANDS)).toHaveLength(9);
@@ -1844,5 +1844,64 @@ describe('repeated OnCalendar wording', () => {
     const f = find(r, 'repeated-list-directive');
     expect(f.title).not.toMatch(/in order/);
     expect(f.detail).toMatch(/any listed schedule/);
+  });
+});
+
+describe('growth 2027-01', () => {
+  const calendarErrors = (value: string) =>
+    lint(`[Timer]\nOnCalendar=${value}\n`).findings.filter((f) => f.id === 'oncalendar-invalid');
+
+  // SU1 (with CS1 in cron-systemd). systemd's chain_valid: an open-ended step
+  // must fit at least once. Its own tests: `00:00/60`, `20/4:00`, `*-*~5/5`.
+  for (const value of ['*:00/60:00', '*:00/90:00', '00/24:00:00', '20/4:00', '*-*-01/31', '*-01/12-01', '*:*:00/60', '*-*~5/5']) {
+    it(`SU1: “${value}” cannot repeat inside its range`, () => {
+      const found = calendarErrors(value);
+      expect(found).toHaveLength(1);
+      expect(found[0].severity).toBe('error');
+      expect(found[0].line).toBe(2);
+    });
+  }
+
+  // systemd accepts these. `*:05..10/6` is in its tests and is read as `*:05:00`.
+  for (const value of ['*:00/30:00', '*:00/59:00', '*:05..10/6', '00:00:20..40/1', '*-*~03/1,03..05', '*-*-1/11 23:00:00', '*-02/8-10', '*:*:00,10.5/40', '2016-03-27 03:17:00/0.42', '*-*~05/4', '2024/2-01-01']) {
+    it(`SU1: “${value}” stays valid`, () => {
+      expect(calendarErrors(value)).toEqual([]);
+    });
+  }
+
+  it('SU2: PrivateBPF= is a directive and takes a boolean', () => {
+    const at = (value: string) => lint(`[Service]\nExecStart=/a\nPrivateBPF=${value}\n`).findings.filter((f) => f.line === 3);
+    expect(at('yes')).toEqual([]);
+    expect(at('maybe')).toHaveLength(1);
+  });
+
+  const ABSOLUTE = 'Write the absolute path, e.g. `/usr/local/bin/backup.sh`.';
+  const notAbsolute = (command: string) =>
+    lint(`[Service]\nExecStart=${command}\n`).findings.filter((f) => f.id === 'exec-not-absolute');
+
+  it('SU4: a bare name is searched in systemd’s own folders', () => {
+    const [finding] = notAbsolute('node a');
+    expect(finding).toMatchObject({ severity: 'warning', line: 2 });
+    expect(finding.detail).toBe(
+      'systemd does not use your $PATH here. It looks for a bare name in its own fixed list of folders, such as ' +
+        '/usr/local/bin and /usr/bin. A program in any other folder, for example in /opt, is not found.',
+    );
+    expect(finding.remediation).toBe(
+      `${ABSOLUTE} To see systemd's list, run \`systemd-path search-binaries-default\`.`,
+    );
+  });
+
+  it('SU4: a relative path is refused for another reason', () => {
+    const [finding] = notAbsolute('./run.sh');
+    expect(finding).toMatchObject({ severity: 'warning', line: 2 });
+    expect(finding.detail).toBe(
+      'systemd accepts a full path or a bare file name here, nothing in between. A path with a slash must start ' +
+        'with “/”. It is not resolved against WorkingDirectory=.',
+    );
+    expect(finding.remediation).toBe(ABSOLUTE);
+  });
+
+  it('SU4: an absolute path has no finding', () => {
+    expect(notAbsolute('/usr/bin/node a')).toEqual([]);
   });
 });

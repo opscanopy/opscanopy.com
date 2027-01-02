@@ -2,7 +2,7 @@
 title: "Warum Prometheus mein Target verwarf: relabel_configs"
 description: "Ein Target ist verschwunden oder ein Label ist nach dem Relabeling weg. relabel_configs vs. metric_relabel_configs debuggen, Regex-Anker und keep/drop."
 pubDate: 2026-06-16
-updatedDate: 2026-10-04
+updatedDate: 2027-01-02
 tags: ["prometheus","observability","relabeling"]
 lang: de
 translationOf: "debug-prometheus-relabeling"
@@ -19,7 +19,7 @@ Du hast einen neuen Exporter hinzugefügt, Prometheus neu geladen, `/targets` ge
 
 Es gibt zwei klar verschiedene Fehlerbilder, und es hilft, sie zu benennen, bevor man mit dem Graben anfängt.
 
-Das erste ist das **verworfene Target**: Es erscheint überhaupt nicht unter `/targets`, nicht einmal im Status "down". Die Service Discovery hat es gefunden, aber eine `keep`- oder `drop`-Regel hat es entfernt, bevor der Scrape lief. Prometheus loggt das nicht – aus seiner Sicht ist nichts schiefgegangen.
+Das erste ist das **verworfene Target**: Es erscheint überhaupt nicht unter `/targets`, nicht einmal im Status "down". Die Service Discovery hat es gefunden, aber eine `keep`- oder `drop`-Regel hat es entfernt, bevor der Scrape lief. Prometheus loggt das nicht – aus seiner Sicht ist nichts schiefgegangen. Die API kannst du trotzdem danach fragen, wie weiter unten gezeigt.
 
 Das zweite ist das **verschwindende Label**: Das Target wird sauber gescraped, aber ein Label, das du erwartet hast, ist weg oder wurde mit etwas Unerwartetem überschrieben. Du siehst das in `/targets` (wenn du über die Labels fährst) oder indem du die Series abfragst und feststellst, dass die Dimension, nach der du gruppieren wolltest, nicht da ist.
 
@@ -128,7 +128,7 @@ Du brauchst eine Regex, die das `;` berücksichtigt, z. B. `api;.*`. Ein fehlend
   target_label: __address__
 ```
 
-Das ist der heimtückischste Fall, denn ein leeres `instance` oder `__address__` wirft keinen Fehler – es erzeugt einfach ein Target, das nicht gescraped werden kann oder mit einem anderen kollidiert.
+Das ist der heimtückischste Fall, denn ein leeres `instance` wirft keinen Fehler: Das Target kollidiert einfach mit einem anderen. Bei einem leeren `__address__` ist es anders: Prometheus [loggt "Creating target failed"](https://github.com/prometheus/prometheus/blob/v3.17.0/scrape/scrape.go#L459) (Target konnte nicht erstellt werden) und scrapt nichts.
 
 ## Ein Debugging-Workflow
 
@@ -136,7 +136,7 @@ Wenn ein Target fehlt, arbeite von oben nach unten. Der ganze Sinn besteht darin
 
 ### 1. Die Target-Labels ausgeben, inklusive __meta_
 
-Prometheus stellt die Discovery-Labels vor dem Relabeling – die `__meta_*`-Labels – bereit, aber nur für Targets, die das Relabeling überlebt haben. Ein vollständig verworfenes Target taucht also nicht auf. Der Trick ist, mit vorübergehend entfernten Relabel-Regeln neu zu laden (oder sie auf ein einziges, freizügiges `keep` einzudampfen) und dann die rohen Discovery-Labels auszulesen:
+Prometheus [behält die Labels von vor dem Relabeling](https://prometheus.io/docs/prometheus/latest/querying/api/#targets), also die `__meta_*`-Labels, und zwar für aktive **und** verworfene Targets. Du musst die Regeln dafür nicht ändern:
 
 ```bash
 # Show discovered labels for the job, including the __meta_* set the
@@ -147,12 +147,14 @@ curl -s 'localhost:9090/api/v1/targets?state=active' \
         | .discoveredLabels'
 ```
 
-`discoveredLabels` ist die Eingabe deiner `relabel_configs`. `labels` ist die Ausgabe. Wenn ein Target komplett verworfen wird, kannst du auch den Zustand der Service Discovery direkt auslesen:
+`discoveredLabels` ist die Eingabe deiner `relabel_configs`. `labels` ist die Ausgabe. Für ein Target, das komplett verworfen wurde, frag nach den verworfenen:
 
 ```bash
-curl -s localhost:9090/api/v1/targets/metadata >/dev/null  # sanity check API is up
-curl -s 'localhost:9090/service-discovery' # the SD page shows pre-relabel labels
+curl -s 'localhost:9090/api/v1/targets?state=dropped' \
+  | jq '.data.droppedTargets[].discoveredLabels'
 ```
+
+Dieselbe Liste steht in der Web-Oberfläche auf der Seite **Service Discovery**. Hast du `keep_dropped_targets` gesetzt, zeigen beide verworfene Targets nur bis zu dieser Grenze.
 
 ### 2. Die Regeln gegen diese Labels testen
 

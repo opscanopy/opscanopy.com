@@ -35,7 +35,13 @@
  * Runtime contract (lazy-imported inside the boot closure so the engine
  * code-splits away from the page shell):
  *   ../lib/url-codec/engine → run(input, mode, opts) | paramLines(params)
- *   ../lib/url-codec/hash   → buildUrlCodecHash | readUrlCodecHash | MAX_HASH_LEN
+ *   ../lib/url-codec/hash   → buildUrlCodecHash | readUrlCodecHash | linkNote | MAX_HASH_LEN
+ *
+ * The address bar is read once, at boot, and nothing typed here is written to
+ * it: that may hold a password, and the address bar ends up in the browser
+ * history. An old `#in=` part is removed once the text changes. The
+ * link exists only as the payload of "Copy link", and `#uc-share-note` says
+ * beside that button what secret it would carry.
  *
  * The HTML builders themselves are NOT lazy: they live in
  * `../lib/url-codec/render`, are imported by this frontmatter AND by the
@@ -172,6 +178,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
     <ResultPanel slug="url-encoder-decoder" prefix="uc" summary={seedSummary} split>
       <Fragment slot="actions">
         <CopyButton kind="link" id="uc-share" />
+        <span id="uc-share-note" class="uc-share-note" hidden></span>
         <CopyButton kind="all" id="uc-copy-all" />
       </Fragment>
       {/* Seeded at build time so the components card and parameter table are
@@ -316,6 +323,14 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
     font-size: 12px;
   }
 
+  /* Beside "Copy link", on the slab: what secret the link would carry. */
+  .uc-share-note {
+    min-width: 0;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--color-inverse-accent);
+    overflow-wrap: anywhere;
+  }
   .uc-results {
     min-height: 220px;
   }
@@ -755,6 +770,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
   type HashModule = {
     buildUrlCodecHash: (input: string, mode: Mode) => string;
     readUrlCodecHash: () => { input: string; mode: Mode } | null;
+    linkNote: (input: string) => string;
     MAX_HASH_LEN: number;
   };
 
@@ -781,6 +797,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
     const resultsBox = el<HTMLElement>(root, '#uc-results');
     const summaryEl = el<HTMLElement>(root, '#uc-summary');
     const shareBtn = el<HTMLButtonElement>(root, '#uc-share');
+    const shareNote = el<HTMLElement>(root, '#uc-share-note');
     const copyAllBtn = el<HTMLButtonElement>(root, '#uc-copy-all');
     const copyStatus = el<HTMLElement>(root, '#uc-copy-status');
     const modeGroup = el<HTMLElement>(root, '#uc-mode');
@@ -801,6 +818,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
       !resultsBox ||
       !summaryEl ||
       !shareBtn ||
+      !shareNote ||
       !copyAllBtn ||
       !copyStatus ||
       !modeGroup ||
@@ -905,9 +923,10 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
     let plusTouched = false;
     /** Previous input value, so one `input` event's delta can be measured. */
     let prevValue = input.value;
+    /** The text of the link the page was opened from, if any. */
+    let openedFrom: string | null = null;
     let evalTimer: number | undefined;
     let errTimer: number | undefined;
-    let lastWrittenHash: string | null = null;
 
     function clearTimers(): void {
       window.clearTimeout(evalTimer);
@@ -945,25 +964,20 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
       }
     }
 
-    function hideActions(): void {
-      shareBtn!.hidden = true;
-      shareBtn!.dataset.copy = '';
-      copyAllBtn!.hidden = true;
-      copyAllBtn!.dataset.copy = '';
+    /** Offer `link` under "Copy link", with the note on what it carries; '' hides both. */
+    function setShare(link: string, note: string): void {
+      shareBtn!.hidden = link === '';
+      shareBtn!.dataset.copy = link;
+      shareNote!.textContent = note;
+      shareNote!.hidden = note === '';
+      if (note) shareBtn!.setAttribute('aria-describedby', 'uc-share-note');
+      else shareBtn!.removeAttribute('aria-describedby');
     }
 
-    function writeHash(value: string | null): void {
-      const target = value ? hashLib.buildUrlCodecHash(value, mode) : '';
-      if (target === lastWrittenHash) return;
-      // Safari throttles replaceState (~100/30s) and throws — never let that
-      // break typing.
-      try {
-        if (value) history.replaceState(null, '', target);
-        else history.replaceState(null, '', location.pathname + location.search);
-        lastWrittenHash = target;
-      } catch {
-        /* ignore */
-      }
+    function hideActions(): void {
+      setShare('', '');
+      copyAllBtn!.hidden = true;
+      copyAllBtn!.dataset.copy = '';
     }
 
     /** Press the chip whose example is exactly the current text in the current mode. */
@@ -975,21 +989,16 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
       );
     }
 
-    // `userInitiated` gates the history write. Seeding must leave the address bar alone: a
-    // shared `#in=` whose payload is invalid still has to survive in the bar so the recipient
-    // can see, edit and re-share it. (CidrCheckerPlayground guards every writeHash(null) the
-    // same way; SubnetCalculatorPlayground does not — this ported the wrong one.)
-    function toEmpty(userInitiated: boolean): void {
+    function toEmpty(): void {
       state = 'empty';
       clearTimers();
       setErrorState(false);
       hideActions();
       renderEmpty();
       clearChips(chipsWrap);
-      if (userInitiated) writeHash(null);
     }
 
-    function showError(result: RunResult, isAlert: boolean, userInitiated: boolean): void {
+    function showError(result: RunResult, isAlert: boolean): void {
       state = 'invalid';
       clearTimers();
       setErrorState(true);
@@ -997,7 +1006,6 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
       setSummary(result.summary, true);
       paint(invalidHtml(result, isAlert));
       clearChips(chipsWrap);
-      if (userInitiated) writeHash(null);
     }
 
     function renderValid(result: RunResult): void {
@@ -1005,12 +1013,20 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
       paint(resultHtml(result));
     }
 
+    /** A `#in=` link the page was opened from no longer describes the text once it changes. */
+    function dropOldLink(): void {
+      if (openedFrom === null || input!.value === openedFrom) return;
+      openedFrom = null;
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+
     function evaluate(source: 'type' | 'bulk' | 'commit' | 'seed'): void {
       clearTimers();
+      if (source !== 'seed') dropOldLink();
       const value = input!.value;
       prevValue = value;
       if (value.trim().length === 0) {
-        toEmpty(source !== 'seed');
+        toEmpty();
         return;
       }
 
@@ -1030,14 +1046,12 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
         copyAllBtn!.hidden = all.length === 0;
         copyAllBtn!.dataset.copy = all;
         const hash = hashLib.buildUrlCodecHash(value, mode);
-        if (hash.length > hashLib.MAX_HASH_LEN) {
-          shareBtn!.hidden = true;
-          shareBtn!.dataset.copy = '';
-        } else {
-          shareBtn!.hidden = false;
-          shareBtn!.dataset.copy =
-            location.origin + location.pathname + location.search + hash;
-          if (source !== 'seed') writeHash(value);
+        if (hash.length > hashLib.MAX_HASH_LEN) setShare('', '');
+        else {
+          setShare(
+            location.origin + location.pathname + location.search + hash,
+            hashLib.linkNote(value),
+          );
         }
         if (source !== 'seed') recordToolLastInput(SLUG, value);
         syncExampleChips();
@@ -1045,7 +1059,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
       }
 
       if (source !== 'type') {
-        showError(result, source === 'commit', source !== 'seed');
+        showError(result, source === 'commit');
         return;
       }
 
@@ -1066,7 +1080,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
         resultsBox!.innerHTML = TYPING_HTML;
       }
       if (!/[%:/&=?]$|%[0-9A-Fa-f]$/.test(value)) {
-        errTimer = window.setTimeout(() => showError(result, false, true), ERROR_HOLD_MS);
+        errTimer = window.setTimeout(() => showError(result, false), ERROR_HOLD_MS);
       } else if (!wasInvalid) {
         // Unfinished input: never leave the previous input's output up as if it were the answer.
         payloads = [];
@@ -1103,7 +1117,8 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
       const composing = (e as InputEvent).isComposing === true;
       prevValue = value;
       if (value.trim().length === 0) {
-        toEmpty(true);
+        dropOldLink();
+        toEmpty();
         return;
       }
       // A single `input` event that added more than one character is not composition — it is a
@@ -1133,8 +1148,6 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
         if (next !== 'parse' && next !== 'decode' && next !== 'encode') return;
         if (next === mode) return;
         mode = next;
-        // A new mode means a new deep link even for the same text.
-        lastWrittenHash = null;
         syncModeUi();
         evaluate('commit');
       });
@@ -1159,7 +1172,6 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
         plusTouched = false;
         formBox!.checked = false;
         scopeBox!.checked = false;
-        lastWrittenHash = null;
         syncModeUi();
         evaluate('commit');
       });
@@ -1179,8 +1191,8 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
 
     /* ------------------------------------------------------------------ */
     /* First load: typed value → #in= deep link → restored last input →    */
-    /* first example. Seeding never writes the hash, never records the last */
-    /* input, and never fires the amber tick — only user actions do.        */
+    /* first example. Seeding never records the last input and never fires   */
+    /* the amber tick — only user actions do.                               */
     /* ------------------------------------------------------------------ */
 
     syncModeUi();
@@ -1195,6 +1207,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label, input: ex.input, aria
       evaluate('seed');
     } else if (shared) {
       input.value = shared.input;
+      openedFrom = input.value;
       mode = shared.mode;
       syncModeUi();
       evaluate('seed');

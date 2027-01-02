@@ -253,6 +253,7 @@ const EXEC_DIRECTIVES: Record<string, DirectiveSpec> = {
   PrivateNetwork: B,
   NetworkNamespacePath: S,
   PrivateIPC: B,
+  PrivateBPF: B,
   IPCNamespacePath: S,
   PrivateUsers: S,
   PrivateMounts: B,

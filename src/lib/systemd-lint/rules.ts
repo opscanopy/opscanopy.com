@@ -423,7 +423,7 @@ function nameRules(ctx: RuleContext, section: Section, assignment: Assignment): 
   }
 
   // Telling a typo from an unrecognised name costs two Damerau-Levenshtein
-  // sweeps, the second over all 439 known names. Once BOTH ids that answer can
+  // sweeps, the second over all 440 known names. Once BOTH ids that answer can
   // produce are capped, the finding is counted and dropped either way, so the
   // sweep buys nothing but latency — and it is paid per line: a 199,000-character
   // paste of non-unit `KEY=value` lines (a `systemctl show` dump, an `.env`, a
@@ -539,16 +539,21 @@ function execRules(ctx: RuleContext, assignment: Assignment): void {
   const program = argv[0] ?? command;
 
   if (!program.startsWith('/') && !program.startsWith('%')) {
+    const bareName = !program.includes('/');
     ctx.report({
       id: 'exec-not-absolute',
       severity: 'warning',
       line: assignment.line,
       directive: assignment.key,
       title: `${assignment.key}=${clip(program)} does not start with “/”.`,
-      detail:
-        'Exec* lines are not run through a shell, so the command is not looked up in $PATH and not ' +
-        'resolved against WorkingDirectory=.',
-      remediation: 'Write the absolute path, e.g. `/usr/local/bin/backup.sh`.',
+      detail: bareName
+        ? 'systemd does not use your $PATH here. It looks for a bare name in its own fixed list of folders, such as ' +
+          '/usr/local/bin and /usr/bin. A program in any other folder, for example in /opt, is not found.'
+        : 'systemd accepts a full path or a bare file name here, nothing in between. A path with a slash must start ' +
+          'with “/”. It is not resolved against WorkingDirectory=.',
+      remediation:
+        'Write the absolute path, e.g. `/usr/local/bin/backup.sh`.' +
+        (bareName ? " To see systemd's list, run `systemd-path search-binaries-default`." : ''),
     });
   }
 

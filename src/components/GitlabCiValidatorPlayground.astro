@@ -789,7 +789,9 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
             // Live eval: re-validate ~180ms after the document settles so the
             // results panel can never silently describe stale YAML.
             EditorView.updateListener.of((u) => {
-              if (u.docChanged) scheduleLive();
+              if (!u.docChanged) return;
+              dropLink();
+              scheduleLive();
             }),
           ],
         });
@@ -847,6 +849,19 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
       liveTimer = window.setTimeout(() => void run({ live: true }), LIVE_DEBOUNCE_MS);
     }
 
+    /**
+     * The pipeline never goes into the address bar; only Copy link carries it.
+     * A page opened from a link loses the link's part once the text differs.
+     */
+    function dropLink(): void {
+      if (!liveReady || !window.location.hash.includes(`${SHARE_KEY}=`)) return;
+      try {
+        window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+      } catch {
+        /* Safari limits replaceState; the next edit tries again. */
+      }
+    }
+
     /** Deliberate run (Run now, Enter, ⌘/Ctrl+Enter): cancel the debounce, go now. */
     function forceRun(): void {
       window.clearTimeout(liveTimer);
@@ -895,11 +910,10 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
 
     // Run — non-blocking; show loading, yield a frame, then render.
     // `live: true` marks a debounced keystroke-driven run: no spinner, no
-    // loading flash and no history write (Safari rate-limits replaceState), so
-    // typing stays smooth while the panel still tracks the editor.
+    // loading flash, so typing stays smooth while the panel tracks the editor.
     // `seed: true` marks the one boot-time run over the server-rendered seed:
     // it re-validates so client state is consistent, but the seed is NOT user
-    // input — no spinner over the already-painted panel, no hash write and no
+    // input — no spinner over the already-painted panel and no
     // last-input record.
     type RunOpts = { live?: boolean; showErrors?: boolean; seed?: boolean };
     let running = false;
@@ -968,14 +982,6 @@ const chipItems = prerenderedExamples.map((ex) => ({ label: ex.label }));
         } else {
           renderResults(resultsBox!, summaryEl!, result);
           setShare(failed ? null : doc);
-          if (!live && !seeded) {
-            // Persist current state into the URL hash without a history entry.
-            try {
-              window.history.replaceState(null, '', encodeShare(doc));
-            } catch {
-              /* non-fatal: sharing just won't update */
-            }
-          }
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unexpected error while validating.';

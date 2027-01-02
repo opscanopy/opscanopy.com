@@ -371,5 +371,103 @@ export const heroIcons = {
     "linejoin": "round",
     "body": "<path d=\"M-20,-60 L-20,100 L140,100 L140,-40 L50,-40 L30,-60 Z\"/>\n<line x1=\"-20\" y1=\"-20\" x2=\"140\" y2=\"-20\" stroke-opacity=\"0.55\"/>\n<circle cx=\"-100\" cy=\"-80\" r=\"34\" fill=\"#ffffff\" fill-opacity=\"0.9\" stroke=\"none\"/>\n<circle cx=\"-100\" cy=\"-80\" r=\"34\"/>\n<circle cx=\"-100\" cy=\"-80\" r=\"12\" fill=\"#a8721f\" fill-opacity=\"0.9\" stroke=\"none\"/>\n<line x1=\"-76\" y1=\"-56\" x2=\"10\" y2=\"30\" stroke-width=\"9\"/>\n<line x1=\"-14\" y1=\"6\" x2=\"-30\" y2=\"22\"/>\n<line x1=\"-2\" y1=\"18\" x2=\"-18\" y2=\"34\"/>",
     "texts": []
+  },
+  "lets-encrypt-64-day-certificates": {
+    "ariaLabel": "Let’s Encrypt 64-day certificates — a certificate above a timeline that is solid up to day 64 and dashed up to day 90",
+    "strokeWidth": 7,
+    "linecap": "round",
+    "linejoin": "round",
+    "body": "<rect x=\"-92\" y=\"-136\" width=\"184\" height=\"118\" rx=\"8\"/>\n<line x1=\"-64\" y1=\"-104\" x2=\"28\" y2=\"-104\"/>\n<line x1=\"-64\" y1=\"-78\" x2=\"0\" y2=\"-78\"/>\n<circle cx=\"52\" cy=\"-52\" r=\"17\" fill=\"#ffffff\" fill-opacity=\"0.9\" stroke=\"none\"/>\n<line x1=\"-130\" y1=\"62\" x2=\"55\" y2=\"62\"/>\n<line x1=\"72\" y1=\"62\" x2=\"130\" y2=\"62\" stroke-dasharray=\"12 16\" stroke-opacity=\"0.55\"/>\n<line x1=\"-130\" y1=\"44\" x2=\"-130\" y2=\"80\"/>\n<line x1=\"55\" y1=\"34\" x2=\"55\" y2=\"90\" stroke-width=\"9\"/>\n<line x1=\"130\" y1=\"44\" x2=\"130\" y2=\"80\" stroke-opacity=\"0.55\"/>",
+    "texts": [
+      {
+        "x": 55,
+        "y": 128,
+        "size": 32,
+        "weight": 600,
+        "anchor": "middle",
+        "opacity": 0.9,
+        "text": "64"
+      },
+      {
+        "x": 130,
+        "y": 128,
+        "size": 32,
+        "weight": 400,
+        "anchor": "middle",
+        "opacity": 0.9,
+        "text": "90"
+      }
+    ]
+  },
+  "jq-cannot-index-array-with-string": {
+    "ariaLabel": "jq: Cannot index array with string — a key stopped at a closed list, and square brackets that reach every object in it",
+    "strokeWidth": 7,
+    "linecap": "round",
+    "linejoin": "round",
+    "body": "<line x1=\"-136\" y1=\"-76\" x2=\"-54\" y2=\"-76\" stroke-opacity=\"0.55\"/>\n<line x1=\"-44\" y1=\"-98\" x2=\"0\" y2=\"-54\" stroke-width=\"9\"/>\n<line x1=\"0\" y1=\"-98\" x2=\"-44\" y2=\"-54\" stroke-width=\"9\"/>\n<polyline points=\"56,-128 34,-128 34,-24 56,-24\"/>\n<polyline points=\"114,-128 136,-128 136,-24 114,-24\"/>\n<rect x=\"62\" y=\"-104\" width=\"46\" height=\"20\" rx=\"4\"/>\n<rect x=\"62\" y=\"-68\" width=\"46\" height=\"20\" rx=\"4\"/>\n<path d=\"M-62 76 C-30 76 -24 46 2 46 H52\"/>\n<path d=\"M-62 76 C-30 76 -24 106 2 106 H52\"/>\n<polyline points=\"38,32 52,46 38,60\"/>\n<polyline points=\"38,92 52,106 38,120\"/>\n<rect x=\"72\" y=\"30\" width=\"64\" height=\"32\" rx=\"6\" fill=\"#ffffff\" fill-opacity=\"0.9\" stroke=\"none\"/>\n<rect x=\"72\" y=\"90\" width=\"64\" height=\"32\" rx=\"6\" fill=\"#ffffff\" fill-opacity=\"0.9\" stroke=\"none\"/>",
+    "texts": [
+      {
+        "x": -104,
+        "y": 91,
+        "size": 42,
+        "weight": 600,
+        "anchor": "middle",
+        "opacity": 0.9,
+        "text": ".[]"
+      }
+    ]
+  },
+  "certificate-name-mismatch": {
+    "ariaLabel": "Certificate name mismatch — the name in the address bar and the name on the certificate are not equal",
+    "strokeWidth": 7,
+    "linecap": "round",
+    "linejoin": "round",
+    "body": "<rect x=\"-146\" y=\"-72\" width=\"104\" height=\"144\" rx=\"8\"/>\n<line x1=\"-146\" y1=\"-38\" x2=\"-42\" y2=\"-38\"/>\n<circle cx=\"-126\" cy=\"-55\" r=\"4\" fill=\"#ffffff\" fill-opacity=\"0.9\" stroke=\"none\"/>\n<line x1=\"-122\" y1=\"0\" x2=\"-66\" y2=\"0\" stroke-width=\"11\"/>\n<line x1=\"-122\" y1=\"34\" x2=\"-90\" y2=\"34\" stroke-opacity=\"0.55\"/>\n<line x1=\"-22\" y1=\"-12\" x2=\"22\" y2=\"-12\" stroke-width=\"9\"/>\n<line x1=\"-22\" y1=\"12\" x2=\"22\" y2=\"12\" stroke-width=\"9\"/>\n<line x1=\"14\" y1=\"-36\" x2=\"-14\" y2=\"36\" stroke-width=\"9\"/>\n<rect x=\"42\" y=\"-72\" width=\"104\" height=\"144\" rx=\"8\"/>\n<line x1=\"66\" y1=\"-40\" x2=\"98\" y2=\"-40\" stroke-width=\"11\"/>\n<line x1=\"66\" y1=\"-10\" x2=\"122\" y2=\"-10\" stroke-opacity=\"0.55\"/>\n<circle cx=\"112\" cy=\"36\" r=\"17\" fill=\"#ffffff\" fill-opacity=\"0.9\" stroke=\"none\"/>",
+    "texts": []
+  },
+  "yaml-mapping-values-are-not-allowed": {
+    "ariaLabel": "YAML: mapping values are not allowed in this context — a second colon on one line, marked by an arrow",
+    "strokeWidth": 7,
+    "linecap": "round",
+    "linejoin": "round",
+    "body": "<line x1=\"-134\" y1=\"-92\" x2=\"-52\" y2=\"-92\" stroke-opacity=\"0.55\"/>\n<line x1=\"-134\" y1=\"-60\" x2=\"20\" y2=\"-60\" stroke-opacity=\"0.55\"/>\n<circle cx=\"38\" cy=\"4\" r=\"27\"/>\n<line x1=\"38\" y1=\"112\" x2=\"38\" y2=\"54\"/>\n<polyline points=\"20,72 38,54 56,72\"/>\n<line x1=\"-134\" y1=\"112\" x2=\"38\" y2=\"112\"/>",
+    "texts": [
+      {
+        "x": -100,
+        "y": 25,
+        "size": 64,
+        "weight": 600,
+        "anchor": "middle",
+        "opacity": 0.9,
+        "text": "a:"
+      },
+      {
+        "x": -20,
+        "y": 25,
+        "size": 64,
+        "weight": 600,
+        "anchor": "middle",
+        "opacity": 0.9,
+        "text": "b"
+      },
+      {
+        "x": 38,
+        "y": 25,
+        "size": 64,
+        "weight": 600,
+        "anchor": "middle",
+        "opacity": 0.9,
+        "text": ":"
+      },
+      {
+        "x": 112,
+        "y": 25,
+        "size": 64,
+        "weight": 600,
+        "anchor": "middle",
+        "opacity": 0.9,
+        "text": "c"
+      }
+    ]
   }
 };

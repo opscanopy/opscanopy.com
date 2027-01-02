@@ -62,6 +62,31 @@ const USERINFO_MSG =
   'deprecates the practice, Chrome and Safari strip it, and proxies log the whole URL — send the ' +
   'secret in an Authorization header instead.';
 
+const QUOTES_MSG = 'The quotes around the address are not part of it, so they were left out.';
+
+/** What chat and text programs, and lists in code, put around an address. */
+const QUOTES = '"\'\u201c\u201d\u201e\u201f\u2018\u2019\u201a\u201b\u00ab\u00bb';
+const isQuote = (char: string | undefined): boolean => char !== undefined && QUOTES.includes(char);
+
+/**
+ * The address inside quotes and where it starts, or null when the text does not
+ * begin with one. A quote at the end goes only with one at the start, because it
+ * may belong to the address, and a form body keeps its quotes.
+ */
+function unquote(text: string): { address: string; at: number } | null {
+  let start = 0;
+  while (isQuote(text[start])) start++;
+  if (start === 0) return null;
+  let end = text.length;
+  if (/[,;]/.test(text[end - 1]) && isQuote(text[end - 2])) end--; // `"…",` from a list
+  for (let i = 0; i < start && end > start && isQuote(text[end - 1]); i++) end--;
+  const inner = text.slice(start, end);
+  const address = inner.trim();
+  const isFormBody = !SCHEME_RE.test(address) && /[=&]/.test(address.split(/[/?#]/)[0]);
+  if (address === '' || isFormBody) return null;
+  return { address, at: start + inner.indexOf(address) };
+}
+
 function rawNewlineMsg(kind: string, at: number): string {
   return (
     `Input contains a raw ${kind} at index ${at}. The URL standard strips tab, CR and LF from a ` +
@@ -261,13 +286,20 @@ function emptyParse(input: string): ParseResult {
  */
 export function parseUrl(input: string, opts: ParseOptions = {}): ParseResult {
   const plusAsSpace = opts.plusAsSpace ?? 'auto';
-  const trimmed = input.trim();
+  let trimmed = input.trim();
   if (trimmed.length === 0) return emptyParse(input);
 
   // Absolute offsets are reported against the ORIGINAL input, so a diagnostic
   // index still points at the right character after leading whitespace.
-  const base = input.length - input.trimStart().length;
+  let base = input.length - input.trimStart().length;
   const diagnostics: Diagnostic[] = [];
+
+  const unquoted = unquote(trimmed);
+  if (unquoted) {
+    trimmed = unquoted.address;
+    base += unquoted.at;
+    diagnostics.push({ level: 'info', code: 'quotes-removed', message: QUOTES_MSG });
+  }
 
   if (input.length > MAX_SHARE_LEN) {
     diagnostics.push({ level: 'info', code: 'long-input', message: longInputMsg(input.length) });

@@ -367,6 +367,18 @@ describe('matchHostname — RFC 6125', () => {
     );
   });
 
+  it('names who still compares the CN when there is no SAN and the CN differs', () => {
+    const r = matchHostname(v1, 'api.example.com');
+    expect(r.matched).toBe(false);
+    expect(r.usedCn).toBeUndefined();
+    expect(r.reason).toBe(
+      'This certificate has no subjectAltName. Browsers, Go and curl 8.24 ignore commonName, so for them it matches no hostname. Node.js and Java still compare the hostname with commonName, but "shop.example.com" does not match api.example.com either.',
+    );
+    expect(matchHostname({ ...v1, commonName: '' }, 'api.example.com').reason).toMatch(
+      /compare the hostname with commonName, but this certificate has none\.$/,
+    );
+  });
+
   it('ignores the CN when SANs exist, even if the CN matches', () => {
     // The badssl leaf's CN is *.badssl.com and its SANs cover it, but a CN-only
     // match must never rescue a name the SANs do not list.

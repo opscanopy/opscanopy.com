@@ -24,6 +24,7 @@
  * input), so a restored link reproduces any chip exactly; a link shared after a
  * manual toggle restores the input and mode, then re-derives the rest.
  */
+import { looksSecret } from '../tool-state/last-input';
 import type { UrlCodecMode } from './types';
 
 /** Fragments beyond this length stop being dependable URLs (proxies, chat clients). */
@@ -79,4 +80,77 @@ export function readUrlCodecHash(): UrlCodecHash | null {
   } catch {
     return null;
   }
+}
+
+/* -------------------------------------------------------------------------- */
+/* What a copied link would carry                                             */
+/* -------------------------------------------------------------------------- */
+
+/** `//user:password@host`, with the scheme and the user name optional. */
+const AUTHORITY_PASSWORD = /\/\/[^\s/?#:@]*:[^\s/?#@]+@/;
+/** `user:password@host` at the very start; `mailto:` and its kind are not that. */
+const BARE_PASSWORD = /^\s*(?!(?:mailto|sips?|xmpp|acct|urn):)[^\s/?#:@&=]+:[^\s/?#@]+@[^\s/@]/i;
+
+/** One `name=value`, in a query string, a fragment, a form body or plain text. */
+const PAIR = /(?:^|[?&#;\s])([^\s?&#;=]{1,80})=([^\s?&#;]+)/g;
+
+/** Names compared in lower case with everything but letters and digits removed. */
+const SECRET_NAME =
+  /(?:token|password|passwd|passphrase|secret|apikey|secretkey|accesskey|privatekey|signature|credentials?)$|^(?:pwd|pass|sig|jwt|auth|authorization|sid|session|sessionid|otp|samlresponse)$/;
+/** Paging and cancel tokens carry no access. */
+const HARMLESS_NAME = /(?:page|next|continuation|cancel|sync)token$/;
+/** Common words: a secret only when the value is as long as an issued one. */
+const SECRET_WHEN_LONG = /^(?:key|code|authcode)$/;
+const ISSUED_LENGTH = 16;
+
+function decodeLoose(text: string): string {
+  return text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
+function isSecretPair(name: string, value: string): boolean {
+  const plain = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (HARMLESS_NAME.test(plain)) return false;
+  return SECRET_NAME.test(plain) || (SECRET_WHEN_LONG.test(plain) && value.length >= ISSUED_LENGTH);
+}
+
+/**
+ * The sentence shown beside "Copy link" when the input holds a password, a
+ * parameter whose name says it is a secret, or a token of a known shape; ''
+ * when there is nothing to say. Looks through up to two layers of
+ * percent-encoding, so a nested `redirect_uri` counts too. Pure.
+ */
+export function linkNote(input: string): string {
+  const layers = [input];
+  for (let i = 0; i < 2; i += 1) {
+    const next = decodeLoose(layers[i]);
+    if (next === layers[i]) break;
+    layers.push(next);
+  }
+
+  const password = layers.some((text) => AUTHORITY_PASSWORD.test(text) || BARE_PASSWORD.test(text));
+  const names = new Map<string, string>();
+  for (const text of layers) {
+    for (const [, name, value] of text.matchAll(PAIR)) {
+      if (!isSecretPair(name, value)) continue;
+      // The decoded spelling of a name replaces the encoded one.
+      names.set(decodeLoose(name).toLowerCase(), decodeLoose(name));
+    }
+  }
+
+  const parts: string[] = [];
+  if (password) parts.push('the password in the address');
+  const listed = [...names.values()];
+  if (listed.length === 1) parts.push(`the value of “${listed[0]}”`);
+  else if (listed.length === 2) parts.push(`the values of “${listed[0]}” and “${listed[1]}”`);
+  else if (listed.length > 2) {
+    parts.push(`the values of “${listed[0]}”, “${listed[1]}” and ${listed.length - 2} more`);
+  }
+  if (parts.length === 0 && layers.some(looksSecret)) parts.push('text that looks like a key or token');
+  return parts.length === 0 ? '' : `This link will contain ${parts.join(' and ')}.`;
 }

@@ -2,6 +2,7 @@
 title: "Aprende DevOps en 90 días: de desarrollador a ingeniero"
 description: "Por qué creamos Mission: 90 Days DevOps — una ruta gratuita día a día de Linux a Kubernetes con misiones de incidentes jugables, y las decisiones de diseño."
 pubDate: 2026-07-12
+updatedDate: 2027-01-02
 tags: ["devops", "career", "learning"]
 lang: es
 translationOf: "learn-devops-in-90-days"
@@ -14,7 +15,7 @@ relatedTool:
 
 Hay un momento que todo nuevo ingeniero de operaciones recuerda: la primera vez que algo real se rompe. El tutorial terminó hace semanas, el camino feliz no aparece por ningún lado y un pod está atascado en `CrashLoopBackOff` — o un cron job dejó de ejecutarse en silencio, o el sitio entero responde 502. Los tutoriales enseñan comandos. Los incidentes forman ingenieros.
 
-Ese vacío es la razón por la que creamos [Mission: 90 Days DevOps](/mission-90/) — un programa gratuito y guiado que te lleva de tu primer comando en la terminal a estar listo para trabajar en 90 días, con una lección enfocada al día y una misión de incidente con narrativa que resolver al final de cada semana. Los 90 días y las 10 misiones ya están disponibles. Sin registro, sin muro de correo, sin paywall; tu progreso se guarda en tu propio navegador. Este artículo explica qué contiene, el orden y el porqué, y las decisiones de diseño que hay detrás — incluidas las que tienen compromisos reales.
+Ese vacío es la razón por la que creamos [Mission: 90 Days DevOps](/mission-90/) — un programa gratuito y guiado que te lleva de tu primer comando en la terminal a estar listo para trabajar en 90 días, con una lección enfocada al día y diez misiones de incidentes con narrativa que resolver a lo largo del camino. Los 90 días y las 10 misiones ya están disponibles. Sin registro, sin muro de correo, sin paywall; tu progreso se guarda en tu propio navegador. Este artículo explica qué contiene, el orden y el porqué, y las decisiones de diseño que hay detrás — incluidas las que tienen compromisos reales.
 
 ## La regla de ordenación: cada capa debe permitirte depurar la capa de arriba
 
@@ -28,7 +29,7 @@ El orden del programa nace de una sola regla: **cada capa debe permitirte depura
 
 Así que los 90 días van así: Linux primero, contenedores segundo, nube tercero, orquestación cuarto y preparación para el empleo al final — de 45 a 60 minutos al día, unas 80 horas de trabajo troncal en total. Es un compromiso real, no una promesa de "10 minutos al día", pero cabe junto a un trabajo a tiempo completo, y 90 días es un plazo lo bastante corto como para ver la meta desde el Día 1.
 
-![La ruta de 90 días: cinco fases desde los fundamentos de Linux hasta estar listo para trabajar, con una misión de incidente cerrando cada semana](/blog/learn-devops-in-90-days-diagram.svg)
+![La ruta de 90 días: cinco fases desde los fundamentos de Linux hasta estar listo para trabajar, con diez misiones de incidentes a lo largo del camino](/blog/learn-devops-in-90-days-diagram.svg)
 
 ## Las cinco fases
 
@@ -38,7 +39,7 @@ Así que los 90 días van así: Linux primero, contenedores segundo, nube tercer
 
 **Fase 3 — AWS (Días 46–65).** IAM y VPC primero — porque la mayor parte de la confusión con AWS es "por qué esta cosa no puede hablar con aquella otra", y la respuesta casi siempre es un security group o una ruta de subred — y después S3, RDS, balanceadores de carga y monitorización. El **Proyecto 2** despliega el mismo contenedor de `linkstash` como es debido: ECS Fargate detrás de un ALB con RDS Postgres en dos zonas de disponibilidad.
 
-**Fase 4 — Kubernetes y Terraform (Días 66–85).** Pods, Services, configuración, probes, ingress y Helm — practicados primero en clústeres locales de `kind`, donde equivocarse es gratis — y luego Terraform, para que la infraestructura se convierta en código revisable en lugar de clics en la consola. El **Proyecto 3** es el proyecto final: `linkstash` otra vez, ahora sobre k3s en una única instancia EC2, aprovisionada por completo con Terraform, empaquetada como un chart de Helm y servida con TLS real por Traefik y cert-manager.
+**Fase 4 — Kubernetes y Terraform (Días 66–85).** Pods, Services, configuración, probes, ingress y Helm — practicados primero en clústeres locales de `kind`, donde equivocarse es gratis — y luego Terraform, para que la infraestructura se convierta en código revisable en lugar de clics en la consola. Lee cada plan antes de aplicarlo: [`# forces replacement`](/es/blog/terraform-forces-replacement/) significa que un recurso se destruye y se vuelve a crear. El **Proyecto 3** es el proyecto final: `linkstash` otra vez, ahora sobre k3s en una única instancia EC2, aprovisionada por completo con Terraform, empaquetada como un chart de Helm y servida con TLS real por Traefik y cert-manager.
 
 **Fase 5 — Listo para el empleo (Días 86–90).** La parte que toda hoja de ruta se salta: convertir el trabajo en una contratación. Un currículum reconstruido en torno a los tres proyectos, pulido del portafolio y de GitHub, fundamentos de gestión de incidentes — niveles de severidad, postmortems sin culpables, presupuestos de error — y un entrenamiento de entrevistas. Cada día del programa termina con entre tres y cinco preguntas de entrevista, así que para el Día 86 ya habrás respondido más de 300.
 
@@ -50,11 +51,11 @@ La decisión de diseño que defenderíamos con más fuerza: el programa construy
 
 ## Los incidentes son el plan de estudios, no un extra
 
-Leer sobre `journalctl` y usarlo a las 00:14 durante una caída son habilidades distintas, y solo una de ellas es un trabajo. Por eso los cierres de semana no son cuestionarios — son **misiones**: simulaciones de incidentes con narrativa que corren en una terminal dentro de tu navegador. Sin configuración, sin cuenta de nube, sin necesidad de escribir código.
+Leer sobre `journalctl` y usarlo a las 00:14 durante una caída son habilidades distintas, y solo una de ellas es un trabajo. Por eso diez de los 90 días están construidos alrededor de **misiones**: simulaciones de incidentes con narrativa que corren en una terminal dentro de tu navegador. Sin configuración, sin cuenta de nube, sin necesidad de escribir código.
 
-Empiezas la primera semana con *Server Down!* — un servidor web de producción está caído a las 2 de la madrugada y tienes que encontrar el proceso desbocado, matarlo y levantar nginx de nuevo. En la última semana te enfrentas a *The Midnight Outage*: un SEV-1 en el que un único cambio en un security group se encadena en health checks fallidos del balanceador de carga, un failover de DNS y pods en la región de respaldo que no pueden arrancar porque alguien borró el Secret que montan. La solución tiene que aplicarse **upstream-first** — reabrir la ruta de red, restaurar el Secret y después confirmar que el DNS se recuperó — en ese orden, porque reiniciar los pods nunca fue el problema.
+La primera llega el día 7, *Server Down!* — un servidor web de producción está caído a las 2 de la madrugada y tienes que encontrar el proceso desbocado, matarlo y levantar nginx de nuevo. El día 90 te enfrentas a *The Midnight Outage*: un SEV-1 en el que un único cambio en un security group se encadena en health checks fallidos del balanceador de carga, un failover de DNS y pods en la región de respaldo que no pueden arrancar porque alguien borró el Secret que montan. La solución tiene que aplicarse **upstream-first** — reabrir la ruta de red, restaurar el Secret y después confirmar que el DNS se recuperó — en ese orden, porque reiniciar los pods nunca fue el problema.
 
-Entre medias: un misterio de DNS, un bloqueo por permisos, una pila de contenedores en bucle de fallos, un pipeline de CI roto, una factura sorpresa de AWS, una tabla de producción borrada, un clúster de Kubernetes en caos y un lock de estado de Terraform obsoleto. Diez misiones, cada una ensayando exactamente el bucle de diagnóstico que su semana enseñó.
+Entre medias: un misterio de DNS, un bloqueo por permisos, una pila de contenedores en bucle de fallos, un pipeline de CI roto, una factura sorpresa de AWS, una tabla de producción borrada, un clúster de Kubernetes en caos y un lock de estado de Terraform obsoleto. Diez misiones, cada una ensayando el bucle de diagnóstico que enseñaron los días anteriores.
 
 ## Diseñado para costar (casi) nada
 

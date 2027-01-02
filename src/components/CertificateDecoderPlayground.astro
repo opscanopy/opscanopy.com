@@ -19,15 +19,22 @@
  * the results container, `escapeHtml()` on every injected value, and the two
  * coarse-pointer tap-target tiers.
  *
+ * Under the decoder sits the RENEWAL CHECK (`.cdr-pg`, prefix `cdr`): will a
+ * cron line or a number of days replace the certificate in time at 90, 64 and
+ * 45 days? Its example begins at a fixed date and reads no clock, so that one
+ * IS server-rendered. Its code loads on the first use of the panel. Spec:
+ * docs/plans/growth-2027-01/spec-pipelines-renewal.md, section 3.
+ *
  * THREE DELIBERATE DEVIATIONS, each with a reason:
  *
- *  1. **No deep link, and no `data-copy-link` at all.** One certificate is
+ *  1. **The decoder has no deep link and no `data-copy-link`.** One certificate is
  *     1.5–2.5 KB of base64; a chain is three of them. That is an order of
  *     magnitude past the ~2000-character fragment cap every other tool here
  *     respects, so there is nothing to share. The contract's share affordance
  *     becomes a "Copy report" button carrying `data-copy-all`, which already
- *     emits `result_copied` through Layout.astro's listener. Nothing in this file
- *     reads or writes `location.hash`.
+ *     emits `result_copied` through Layout.astro's listener. The renewal check has
+ *     a "Copy link" that holds the day, the lifetime and the rule only. It reads
+ *     `location.hash`; nothing in this file ever WRITES the address.
  *
  *  2. **Plain textarea, no CodeMirror.** The input is opaque base64. Syntax
  *     highlighting has nothing to highlight, and CM would add ~150 KB for zero
@@ -41,8 +48,14 @@
  * fixtures code-split away from the page shell):
  *   ../lib/cert-chain/engine → analyzeChain(pemText, now?): Promise<CertReport>
  *   ../lib/cert-chain/chain  → matchHostname(cert, hostname): HostnameResult
+ *   ../lib/cert-chain/client-messages → hostMessages(cert, typed), only once a
+ *     hostname is not covered by a SAN
+ *   ../lib/cert-chain/renewal + renewal-render → the renewal check
  */
 import { examples } from '../lib/cert-chain/examples';
+import { checkRenewal, DEFAULT_FORM } from '../lib/cert-chain/renewal';
+import { renewalExamples } from '../lib/cert-chain/renewal-examples';
+import { renewalHtml, DAYS_RULE_NOTE, LINK_CAPTION } from '../lib/cert-chain/renewal-render';
 import ExampleChips from './playground/ExampleChips.astro';
 import RunHint from './playground/RunHint.astro';
 import SnapshotBar from './playground/SnapshotBar.astro';
@@ -50,6 +63,24 @@ import ResultPanel from './playground/ResultPanel.astro';
 import CopyButton from './playground/CopyButton.astro';
 
 const chipItems = examples.map((ex) => ({ label: ex.label }));
+
+/* Renewal check: the first example, rendered on the server. */
+const seed = await checkRenewal(DEFAULT_FORM);
+if (!seed.ok) throw new Error(`renewal example: ${seed.error}`);
+const seedRenewalHtml = renewalHtml(seed);
+
+/** Each chip carries its whole form, so the script needs no example file. */
+const renewalChips = renewalExamples.map((ex) => ({ label: ex.label, data: { form: JSON.stringify(ex.form) } }));
+const ruleChips = [
+  { label: 'Cron line', data: { rule: 'cron' } },
+  { label: 'Days before the end', data: { rule: 'before' } },
+  { label: 'Days after issue', data: { rule: 'after' } },
+];
+const jobs = [
+  { value: 'always', label: 'Requests a new certificate at every run' },
+  { value: 'third', label: 'Runs certbot renew (Certbot 4.1 or newer)' },
+  { value: '30d', label: 'Runs certbot renew (Certbot 4.0 or older)' },
+];
 ---
 
 <section class="cd-pg" aria-label="Certificate decoder and chain checker playground">
@@ -97,11 +128,16 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
         />
         <p id="cd-host-hint" class="cd-hint caption text-mute">
           RFC 6125: a wildcard covers exactly one leftmost label, and an IP address must appear as
-          an IP SAN. commonName is only consulted when the certificate has no SAN at all.
+          an IP SAN. Browsers, Go and curl 8.24 never read commonName; Node.js and Java do when the
+          SANs hold no DNS name.
         </p>
       </div>
 
       <SnapshotBar prefix="cd" />
+
+      <p class="cd-hint caption">
+        <a id="cdr-jump" href="#renewal-check" class="link-inline inline-flex items-center pointer-coarse:min-h-11">Will your renewal rule replace it in time? Check the rule below.</a>
+      </p>
     </div>
 
     {/* ── Results panel — the L2 instrument (dark in both themes) under its
@@ -110,7 +146,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       <Fragment slot="actions">
         <CopyButton kind="all" id="cd-copy-report" label="Copy report" />
       </Fragment>
-      <p class="cd-noshare caption text-inverse-mute">No share links on this tool — inputs may be secrets.</p>
+      <p class="cd-noshare caption text-inverse-mute">The certificate is never put into a link.</p>
       <div id="cd-results" class="cd-results">
         <p class="cd-empty body-sm text-inverse-mute">
           Paste a certificate or a whole chain to see every field decoded, the chain order checked,
@@ -120,6 +156,112 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     </ResultPanel>
   </div>
 </section>
+
+{/* ── Renewal check — its own root, so neither part handles the other's
+    clicks. Fields start at the first example, which is rendered below. ── */}
+<section class="cdr-pg mt-6 scroll-mt-24" id="renewal-check" aria-labelledby="cdr-title">
+  <div class="card shadow-float overflow-hidden rounded-lg">
+    <div class="border-b border-hairline px-4 py-4 sm:px-5">
+      <h3 id="cdr-title" class="cdr-title display-sm text-ink" tabindex="-1">Renewal check: will your rule replace the certificate in time?</h3>
+      <p class="body-sm mt-1 max-w-prose text-pretty text-body">
+        Enter when the certificate was issued and how it is renewed. You see whether that is in time
+        at 90, 64 and 45 days.
+      </p>
+      <p id="cdr-link-note" class="cdr-link-note body-sm mt-2" hidden></p>
+    </div>
+
+    <div class="flex flex-col gap-2 border-b border-hairline px-4 py-3 sm:px-5">
+      <span class="eyebrow">Examples</span>
+      <ExampleChips prefix="cdr" items={renewalChips} active={0} ariaLabel="Renewal examples" />
+    </div>
+
+    <div class="border-b border-hairline px-4 py-4 sm:px-5">
+      <span class="eyebrow mb-2 block" id="cdr-start-label">Start of the certificate</span>
+      <div id="cdr-start-chips" class="chips" role="group" aria-labelledby="cdr-start-label" data-chips>
+        <button type="button" class="chip" data-start="date" aria-pressed="true">From a date</button>
+        <button type="button" class="chip" data-start="certificate" aria-pressed="false" aria-describedby="cdr-cert-note" disabled>From the certificate above</button>
+      </div>
+      <p id="cdr-cert-note" class="cd-hint caption text-mute">Paste a certificate above first.</p>
+      <div id="cdr-start-date" class="cdr-pair">
+        <div>
+          <label class="cdr-label" for="cdr-date">Issued on</label>
+          <input id="cdr-date" class="cdr-field code-mono" type="date" value={DEFAULT_FORM.date} autocomplete="off" />
+        </div>
+        <div>
+          <label class="cdr-label" for="cdr-lifetime">Lifetime in days</label>
+          <input id="cdr-lifetime" class="cdr-field code-mono" type="text" inputmode="numeric" value={DEFAULT_FORM.lifetime} autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="cdr-rule">
+        <span class="eyebrow mb-2 block" id="cdr-rule-label">Renewal rule</span>
+        <ExampleChips prefix="cdr-rule" items={ruleChips} active={0} labelledby="cdr-rule-label" />
+        <div id="cdr-rule-cron">
+          <label class="cdr-label" for="cdr-cron">Cron line</label>
+          <input
+            id="cdr-cron"
+            class="cdr-field cdr-field--wide code-mono"
+            type="text"
+            value={DEFAULT_FORM.cron}
+            spellcheck="false"
+            autocapitalize="off"
+            autocorrect="off"
+            autocomplete="off"
+            aria-describedby="cdr-cron-reading"
+          />
+          <p id="cdr-cron-reading" class="cd-hint caption text-body">{seed.description}</p>
+
+          <label class="cdr-label" id="cdr-zone-label" for="cdr-zone">Time zone</label>
+          <div id="cdr-zone-chips" class="chips mb-2" role="group" aria-labelledby="cdr-zone-label" data-chips>
+            {/* The browser's zone joins when the card comes into view: only the browser knows its name. */}
+            <button type="button" class="chip" data-zone="UTC" aria-pressed="true">UTC</button>
+          </div>
+          <input
+            id="cdr-zone"
+            class="cdr-field cdr-field--wide code-mono"
+            type="text"
+            list="cdr-zone-list"
+            value={DEFAULT_FORM.zone}
+            spellcheck="false"
+            autocapitalize="off"
+            autocorrect="off"
+            autocomplete="off"
+          />
+          <datalist id="cdr-zone-list"></datalist>
+
+          <label class="cdr-label" for="cdr-job">What the job does</label>
+          <select id="cdr-job" class="cdr-field cdr-field--wide" autocomplete="off">
+            {jobs.map((job) => <option value={job.value}>{job.label}</option>)}
+          </select>
+        </div>
+        <div id="cdr-rule-days" hidden>
+          <label class="cdr-label" id="cdr-days-label" for="cdr-days">Days before the end</label>
+          <input
+            id="cdr-days"
+            class="cdr-field code-mono"
+            type="text"
+            inputmode="numeric"
+            value={DEFAULT_FORM.days}
+            autocomplete="off"
+            aria-describedby="cdr-days-note"
+          />
+          <p id="cdr-days-note" class="cd-hint caption text-mute">{DAYS_RULE_NOTE}</p>
+        </div>
+      </div>
+      <RunHint class="mt-4" />
+    </div>
+
+    <ResultPanel slug="certificate-decoder" prefix="cdr" summary={seed.summary} split>
+      <Fragment slot="actions">
+        <CopyButton kind="all" id="cdr-copy-all" />
+        <CopyButton kind="link" id="cdr-share" />
+      </Fragment>
+      <p id="cdr-link-caption" class="cd-noshare caption text-inverse-mute">{LINK_CAPTION}</p>
+      <div id="cdr-results" class="cdr-results" set:html={seedRenewalHtml} data-results></div>
+    </ResultPanel>
+  </div>
+</section>
+
 
 <style>
   @reference "../styles/global.css";
@@ -623,18 +765,258 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     color: var(--color-inverse-brand);
     background: #8fc97a1f;
   }
+  /* Chrome's message has a line break after its error code. */
+  .cd-results :global(.cd-client) {
+    white-space: pre-line;
+  }
+
+  /* ── Renewal check ───────────────────────────────────────────────────── */
+  .cdr-title:focus {
+    outline: none;
+  }
+  .cdr-link-note {
+    color: var(--color-error-deep);
+  }
+  .cdr-label {
+    display: block;
+    margin: 14px 0 6px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+    color: var(--color-ink);
+  }
+  .cdr-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 12px;
+    max-width: 420px;
+  }
+  /* Side by side, a phone's 16px date would touch the calendar button. */
+  @media (max-width: 479px) {
+    .cdr-pair {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .cdr-rule {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--color-hairline);
+  }
+  .cdr-field {
+    width: 100%;
+    max-width: 204px;
+    height: var(--control-h-lg);
+    padding: 0 12px;
+    border-radius: var(--radius-md);
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    box-shadow: var(--shadow-hairline);
+    font-size: 13px;
+  }
+  .cdr-field--wide {
+    max-width: 420px;
+  }
+  .cdr-field:hover {
+    box-shadow: inset 0 0 0 1px var(--color-hairline-strong);
+  }
+  .cdr-field[aria-invalid='true'] {
+    box-shadow: inset 0 0 0 1px var(--color-error);
+  }
+  .cdr-field:focus {
+    outline: none;
+  }
+  .cdr-field:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--color-link);
+  }
+  .cdr-pg .chip:disabled {
+    color: var(--color-mute);
+    cursor: not-allowed;
+  }
+  /* Keeps the bar's height when the copy buttons appear with the first use. */
+  .cdr-pg :global(.result-panel__bar) {
+    min-height: var(--control-h-sm);
+  }
+  @media (pointer: coarse) {
+    .cdr-pg :global(.result-panel__bar) {
+      min-height: var(--control-h-lg);
+    }
+  }
+
+  /* These summaries are long sentences: they wrap instead of being cut off. */
+  .cd-pg :global(.figcap__actions),
+  .cdr-pg :global(.figcap__actions) {
+    flex: 0 1 auto;
+  }
+  .cdr-results :global(.cdr-tiles) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 8px;
+  }
+  .cdr-results :global(.cdr-tile) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    background: #ffffff0a;
+    box-shadow: inset 0 0 0 1px var(--color-inverse-hairline);
+  }
+  .cdr-results :global(.cdr-tile__label) {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--color-inverse-fg);
+  }
+  .cdr-results :global(.cdr-tile__word) {
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 28px;
+    color: var(--color-inverse-error);
+  }
+  .cdr-results :global([data-state='ok'] .cdr-tile__word) {
+    color: var(--color-inverse-brand);
+  }
+  .cdr-results :global([data-state='tight'] .cdr-tile__word) {
+    color: var(--color-inverse-accent);
+  }
+  .cdr-results :global(.cdr-tile__line) {
+    font-size: 13px;
+    line-height: 19px;
+    color: var(--color-inverse-mute);
+    text-wrap: pretty;
+  }
+  .cdr-results :global(.cdr-notes),
+  .cdr-results :global(.cdr-limits) {
+    margin-top: 16px;
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--color-inverse-fg);
+  }
+  .cdr-results :global(.cdr-notes) {
+    display: grid;
+    gap: 6px;
+  }
+  .cdr-results :global(.cdr-notes li),
+  .cdr-results :global(.cdr-limits) {
+    max-width: 44rem;
+    text-wrap: pretty;
+  }
+  .cdr-results :global(.cdr-notes li) {
+    padding-left: 12px;
+    border-left: 2px solid var(--color-inverse-accent);
+  }
+  .cdr-results :global(.cdr-runs) {
+    width: 100%;
+    margin-top: 16px;
+    border-collapse: collapse;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--color-inverse-fg);
+  }
+  .cdr-results :global(.cdr-runs caption) {
+    padding-bottom: 6px;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+    text-align: left;
+  }
+  .cdr-results :global(.cdr-runs th) {
+    @apply label-field;
+    color: var(--color-inverse-mute);
+    text-align: left;
+  }
+  .cdr-results :global(.cdr-runs th),
+  .cdr-results :global(.cdr-runs td) {
+    padding: 6px 12px 6px 0;
+    border-bottom: 1px solid var(--color-inverse-hairline);
+  }
+  .cdr-results :global(.cdr-runs th:last-child),
+  .cdr-results :global(.cdr-runs td:last-child) {
+    padding-right: 0;
+    text-align: right;
+  }
+  .cdr-results :global(.cdr-runs [data-late] td:last-child) {
+    color: var(--color-inverse-error);
+  }
+  .cdr-results :global(.cdr-limits) {
+    padding-top: 14px;
+    border-top: 1px solid var(--color-inverse-hairline);
+    color: var(--color-inverse-mute);
+  }
+  .cdr-results :global(.cdr-limits strong) {
+    font-weight: 600;
+    color: var(--color-inverse-fg);
+  }
+  .cdr-results :global(.cdr-limits ul) {
+    display: grid;
+    gap: 6px;
+    margin-top: 6px;
+    padding-left: 18px;
+    list-style: disc;
+  }
+  .cdr-results :global(.cdr-limits code) {
+    font-family: var(--font-mono);
+    color: var(--color-inverse-fg);
+  }
+  .cdr-results :global(.cdr-error) {
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    background: #ff9d9514;
+    box-shadow: inset 0 0 0 1px var(--color-inverse-error);
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--color-inverse-error);
+    overflow-wrap: anywhere;
+  }
+  /* Phones: each renewal becomes three lines, each with its label. */
+  @media (max-width: 479px) {
+    .cdr-results :global(.cdr-tiles) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .cdr-results :global(.cdr-runs),
+    .cdr-results :global(.cdr-runs caption),
+    .cdr-results :global(.cdr-runs tbody),
+    .cdr-results :global(.cdr-runs tr) {
+      display: block;
+    }
+    .cdr-results :global(.cdr-runs thead) {
+      display: none;
+    }
+    .cdr-results :global(.cdr-runs tr) {
+      padding: 8px 0;
+      border-bottom: 1px solid var(--color-inverse-hairline);
+    }
+    .cdr-results :global(.cdr-runs td),
+    .cdr-results :global(.cdr-runs td:last-child) {
+      display: block;
+      padding: 2px 0;
+      border: none;
+      text-align: left;
+    }
+    .cdr-results :global(.cdr-runs td::before) {
+      content: attr(data-label);
+      display: block;
+      @apply label-field;
+      color: var(--color-inverse-mute);
+    }
+  }
 </style>
 
 <script>
   import { escapeHtml } from '../lib/escape-html';
   import { wireRunKeys } from '../lib/run-keys';
   import { wireCopyButtons } from '../lib/playground-kit/copy';
-  import { syncChipsByIndex, CHIP_SELECTOR } from '../lib/playground-kit/chips';
+  import { syncChips, syncChipsByIndex, CHIP_SELECTOR } from '../lib/playground-kit/chips';
   // No auto-restore here by design — see the boot comment at the bottom of this
   // file. Snapshots stay: those are an explicit, per-click choice by the visitor.
   import { wireSnapshotUI } from '../lib/tool-state/wire';
   import { examples } from '../lib/cert-chain/examples';
+  import { snapshotValues, markChanged } from '../lib/mark-changed';
   import type { CertReport, HostnameResult, ReportCert } from '../lib/cert-chain/types';
+  import type { HostMessages } from '../lib/cert-chain/client-messages';
+  import type { Job, RenewalField, RenewalForm } from '../lib/cert-chain/renewal';
 
   type EngineModule = {
     analyzeChain: (pemText: string, now?: Date | number) => Promise<CertReport>;
@@ -659,7 +1041,26 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
   /** Chain/diagnostic rows rendered in one block. */
   const MAX_RENDERED_NOTES = 12;
 
+  /** The decoder's current report, for the renewal check's "From the certificate above". */
+  let pasted: CertReport | null = null;
+  let onPasted = (): void => {};
+  let decoderSettled = (): void => {};
+  /** Resolves once the decoder has painted, so a renewal link can scroll to a place that stays. */
+  const decoderReady = new Promise<void>((resolve) => {
+    decoderSettled = resolve;
+  });
+  function publishReport(report: CertReport | null): void {
+    pasted = report;
+    onPasted();
+    decoderSettled();
+  }
+
   function boot(): void {
+    document.querySelectorAll<HTMLElement>('.cdr-pg').forEach((root) => {
+      if (root.dataset.cdrWired === 'true') return;
+      root.dataset.cdrWired = 'true';
+      initRenewal(root);
+    });
     document.querySelectorAll<HTMLElement>(ROOT_SEL).forEach((root) => {
       if (root.dataset.cdWired === 'true') return;
       root.dataset.cdWired = 'true';
@@ -899,6 +1300,53 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       );
     }
 
+    type ClientLib = typeof import('../lib/cert-chain/client-messages');
+    let clientLib: ClientLib | null = null;
+
+    /**
+     * What curl, Go, Node.js, Java and Chrome print for a host the certificate
+     * does not cover. The texts load with the first such host; a name that a SAN
+     * covers, or an input that is no host name, never needs them.
+     */
+    async function clientMessagesFor(report: CertReport): Promise<HostMessages | null> {
+      const typed = hostInput!.value.trim();
+      const cert = report.certs[0];
+      if (!typed || !cert) return null;
+      const result = chainLib.matchHostname(cert, typed);
+      if (result.unusable || (result.matched && !result.usedCn)) return null;
+      try {
+        clientLib ??= await import('../lib/cert-chain/client-messages');
+      } catch (err) {
+        console.error('[CertificateDecoder] client messages failed to load:', err);
+        return null;
+      }
+      const found = clientLib.hostMessages(cert, typed);
+      return found.messages.length > 0 ? found : null;
+    }
+
+    function clientBlockHtml(found: HostMessages): string {
+      const rows = found.messages
+        .map(({ client, version, text }) => {
+          const value =
+            text === null
+              ? '<span class="cd-row__v is-quiet">Accepts this certificate.</span>'
+              : `<span class="cd-row__v cd-client">${escapeHtml(text)}</span>` + copyBtnHtml(`the ${client} message`, text);
+          return (
+            `<div class="cd-row" data-client="${escapeHtml(client)}">` +
+            `<div class="cd-row__k">${escapeHtml(`${client} ${version}`)}</div>` +
+            `<div class="cd-row__v-wrap">${value}</div></div>`
+          );
+        })
+        .join('');
+      return (
+        '<div class="cd-block" data-client-messages>' +
+        '<div class="cd-block__head"><span>What each client prints</span></div>' +
+        `<p class="cd-block__sub">${escapeHtml(clientLib!.CLIENT_MESSAGES_ABOVE)}</p>` +
+        rows +
+        `<p class="cd-none">${found.curlLine ? `${escapeHtml(found.curlLine)} ` : ''}${escapeHtml(clientLib!.CLIENT_MESSAGES_BELOW)}</p></div>`
+      );
+    }
+
     function edgeHtml(report: CertReport, subjectIndex: number): string {
       const edge = report.edges.find(
         (e) => e.subjectIndex === subjectIndex && e.issuerIndex !== subjectIndex,
@@ -956,7 +1404,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       if (cert.sans.length === 0) {
         return rowHtml('SANs', 'none', {
           quiet: true,
-          note: 'No subjectAltName. Browsers ignore commonName, so this certificate matches no hostname at all.',
+          note: 'No subjectAltName. Browsers, Go and curl 8.24 ignore commonName, so for them this certificate matches no hostname. Node.js and Java still compare the hostname with commonName.',
         });
       }
       const shown = cert.sans.slice(0, MAX_RENDERED_SANS);
@@ -1095,7 +1543,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     }
 
     /** The plaintext report behind the Copy report button. */
-    function reportText(report: CertReport, hostResult: HostnameResult | null): string {
+    function reportText(report: CertReport, hostResult: HostnameResult | null, clients: HostMessages | null): string {
       const lines: string[] = [];
       lines.push(`OpsCanopy certificate report — ${report.summary}`);
       lines.push(`checked against ${utcStamp(report.now)}`);
@@ -1129,6 +1577,14 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
           `hostname ${hostResult.hostname}: ${hostResult.unusable ? 'NOT CHECKED' : hostResult.matched ? 'MATCH' : 'NO MATCH'}`,
         );
         lines.push(`  ${hostResult.reason}`);
+        lines.push('');
+      }
+      if (clients) {
+        lines.push('what each client prints:');
+        clients.messages.forEach(({ client, version, text }) =>
+          lines.push(`  ${client} ${version}: ${(text ?? 'Accepts this certificate.').replace('\n', '\n    ')}`),
+        );
+        if (clients.curlLine) lines.push(`  ${clients.curlLine}`);
         lines.push('');
       }
       const findings = [
@@ -1168,6 +1624,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
         '<p class="cd-error__detail">The certificate engine failed to load. Reload the page to try ' +
         'again — nothing you pasted was sent anywhere.</p></div></div>';
       console.error('[CertificateDecoder] engine import failed:', err);
+      publishReport(null);
       return;
     }
 
@@ -1228,6 +1685,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       hideActions();
       renderEmpty();
       setActiveChip(null);
+      publishReport(null);
     }
 
     /**
@@ -1261,9 +1719,10 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
           ? `<div class="cd-block"><div class="cd-block__head"><span>Also noticed</span></div>${noteRowsHtml(others)}</div>`
           : '');
       bindPayloads();
+      publishReport(null);
     }
 
-    function renderValid(report: CertReport): void {
+    function renderValid(report: CertReport, clients: HostMessages | null): void {
       state = 'valid';
       setErrorState(false);
       payloads = [];
@@ -1282,6 +1741,7 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       resultsBox!.innerHTML =
         findingsBlockHtml(report) +
         (hostResult ? hostnameBlockHtml(hostResult) : '') +
+        (clients ? clientBlockHtml(clients) : '') +
         shown.map((cert, index) => certCardHtml(cert, index, report, hostResult)).join('') +
         capNote;
       bindPayloads();
@@ -1293,7 +1753,8 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
         report.stats.errors > 0,
       );
       reportBtn!.hidden = false;
-      reportBtn!.dataset.copy = reportText(report, hostResult);
+      reportBtn!.dataset.copy = reportText(report, hostResult, clients);
+      publishReport(report);
     }
 
     async function evaluate(source: 'type' | 'bulk' | 'commit' | 'seed'): Promise<void> {
@@ -1318,7 +1779,9 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
       if (myRun !== runId) return;
 
       if (report.ok) {
-        renderValid(report);
+        const clients = await clientMessagesFor(report);
+        if (myRun !== runId) return;
+        renderValid(report, clients);
         return;
       }
 
@@ -1431,8 +1894,9 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     /* ------------------------------------------------------------------ */
     /* First load: typed value → first example.                            */
     /*                                                                     */
-    /* There is NO deep link for this tool (a single certificate exceeds   */
-    /* the fragment cap), so nothing here reads or writes location.hash.   */
+    /* The decoder has NO deep link (a single certificate exceeds the      */
+    /* fragment cap). Only the renewal check below reads location.hash,    */
+    /* and nothing on this page writes it.                                 */
     /*                                                                     */
     /* There is NO auto-restore either. A fullchain.pem with the private   */
     /* key accidentally on top is the exact paste this decoder is built to */
@@ -1453,6 +1917,333 @@ const chipItems = examples.map((ex) => ({ label: ex.label }));
     } else {
       renderEmpty();
     }
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Renewal check                                                          */
+  /*                                                                        */
+  /* Nothing of this panel is sent, stored or written to the address: no    */
+  /* last input, no snapshot, no replaceState. The command of a pasted cron */
+  /* line only chooses the option under "What the job does".                */
+  /* ---------------------------------------------------------------------- */
+
+  async function loadRenewal() {
+    const [engine, render] = await Promise.all([
+      import('../lib/cert-chain/renewal'),
+      import('../lib/cert-chain/renewal-render'),
+    ]);
+    return { ...engine, ...render };
+  }
+
+  function initRenewal(root: HTMLElement): void {
+    const exampleChips = el<HTMLElement>(root, '#cdr-chips');
+    const startChips = el<HTMLElement>(root, '#cdr-start-chips');
+    const certChip = el<HTMLButtonElement>(root, '[data-start="certificate"]');
+    const certNote = el<HTMLElement>(root, '#cdr-cert-note');
+    const dateFields = el<HTMLElement>(root, '#cdr-start-date');
+    const dateEl = el<HTMLInputElement>(root, '#cdr-date');
+    const lifetimeEl = el<HTMLInputElement>(root, '#cdr-lifetime');
+    const ruleChips = el<HTMLElement>(root, '#cdr-rule-chips');
+    const cronFields = el<HTMLElement>(root, '#cdr-rule-cron');
+    const cronEl = el<HTMLInputElement>(root, '#cdr-cron');
+    const reading = el<HTMLElement>(root, '#cdr-cron-reading');
+    const zoneChips = el<HTMLElement>(root, '#cdr-zone-chips');
+    const zoneEl = el<HTMLInputElement>(root, '#cdr-zone');
+    const zoneList = el<HTMLElement>(root, '#cdr-zone-list');
+    const jobEl = el<HTMLSelectElement>(root, '#cdr-job');
+    const dayFields = el<HTMLElement>(root, '#cdr-rule-days');
+    const daysEl = el<HTMLInputElement>(root, '#cdr-days');
+    const daysLabel = el<HTMLElement>(root, '#cdr-days-label');
+    const title = el<HTMLElement>(root, '#cdr-title');
+    const linkNote = el<HTMLElement>(root, '#cdr-link-note');
+    const results = el<HTMLElement>(root, '#cdr-results');
+    const summary = el<HTMLElement>(root, '#cdr-summary');
+    const copyAll = el<HTMLButtonElement>(root, '#cdr-copy-all');
+    const share = el<HTMLButtonElement>(root, '#cdr-share');
+    const linkCaption = el<HTMLElement>(root, '#cdr-link-caption');
+    if (
+      !exampleChips || !startChips || !certChip || !certNote || !dateFields || !dateEl || !lifetimeEl ||
+      !ruleChips || !cronFields || !cronEl || !reading || !zoneChips || !zoneEl || !zoneList || !jobEl ||
+      !dayFields || !daysEl || !daysLabel || !title || !linkNote || !results || !summary || !copyAll || !share
+    )
+      return;
+
+    wireCopyButtons(root, { status: el<HTMLElement>(root, '#cdr-copy-status') });
+
+    /* ── The form ──────────────────────────────────────────────────────── */
+    let start: RenewalForm['start'] = 'date';
+    let rule: RenewalForm['rule'] = 'cron';
+    /**
+     * Who chose the job. `auto`: the pasted line decides. `preset`: an example
+     * or a link, kept until a line WITH a command is pasted. `visitor`: final.
+     */
+    let jobFrom: 'auto' | 'preset' | 'visitor' = 'auto';
+
+    const readForm = (): RenewalForm => ({
+      start,
+      date: dateEl.value,
+      lifetime: lifetimeEl.value,
+      rule,
+      cron: cronEl.value,
+      zone: zoneEl.value,
+      job: jobFrom === 'auto' ? '' : (jobEl.value as Job),
+      days: daysEl.value,
+    });
+
+    const syncForm = (): void => {
+      syncChips(startChips, (chip) => chip.getAttribute('data-start') === start);
+      syncChips(ruleChips, (chip) => chip.getAttribute('data-rule') === rule);
+      syncChips(zoneChips, (chip) => chip.getAttribute('data-zone') === zoneEl.value.trim());
+      dateFields.hidden = start !== 'date';
+      cronFields.hidden = rule !== 'cron';
+      dayFields.hidden = rule === 'cron';
+      daysLabel.textContent = rule === 'after' ? 'Days after issue' : 'Days before the end';
+    };
+
+    const fillForm = (form: RenewalForm): void => {
+      ({ start, rule } = form);
+      dateEl.value = form.date;
+      lifetimeEl.value = form.lifetime;
+      cronEl.value = form.cron;
+      zoneEl.value = form.zone;
+      daysEl.value = form.days;
+      jobFrom = form.job ? 'preset' : 'auto';
+      if (form.job) jobEl.value = form.job;
+      syncForm();
+    };
+
+    const fillExample = (index: number): void => {
+      const chip = exampleChips.querySelectorAll<HTMLElement>(CHIP_SELECTOR)[index];
+      if (chip?.dataset.form) fillForm(JSON.parse(chip.dataset.form) as RenewalForm);
+      syncChipsByIndex(exampleChips, index);
+    };
+
+    /* ── Running it ────────────────────────────────────────────────────── */
+    let loading: ReturnType<typeof loadRenewal> | null = null;
+    const load = (): ReturnType<typeof loadRenewal> => {
+      loading ??= loadRenewal().catch((err) => {
+        loading = null;
+        throw err;
+      });
+      return loading;
+    };
+
+    let newest = 0;
+    let typeTimer: number | undefined;
+    let errorTimer: number | undefined;
+    /** Typed, but not answered yet: leaving the field answers at once. */
+    let waiting = false;
+
+    const FIELDS: Record<RenewalField, HTMLElement> = {
+      date: dateEl,
+      lifetime: lifetimeEl,
+      certificate: certChip,
+      cron: cronEl,
+      zone: zoneEl,
+      days: daysEl,
+    };
+    /** Each field's own description, put back when its error is gone. */
+    const described = new Map(Object.values(FIELDS).map((field) => [field, field.getAttribute('aria-describedby')]));
+
+    const clearErrors = (): void => {
+      described.forEach((own, field) => {
+        field.removeAttribute('aria-invalid');
+        if (own) field.setAttribute('aria-describedby', own);
+        else field.removeAttribute('aria-describedby');
+      });
+    };
+
+    const setSummary = (text: string, isError: boolean): void => {
+      summary.textContent = text;
+      summary.classList.toggle('text-inverse-error', isError);
+      summary.classList.toggle('text-inverse-mute', !isError);
+    };
+
+    const showError = (field: RenewalField, html: string): void => {
+      waiting = false;
+      clearErrors();
+      const target = FIELDS[field];
+      if (target !== certChip) target.setAttribute('aria-invalid', 'true');
+      target.setAttribute('aria-describedby', [described.get(target), 'cdr-results'].filter(Boolean).join(' '));
+      const name =
+        field === 'certificate' ? 'certificate' : (root.querySelector(`label[for="${target.id}"]`)?.textContent ?? '');
+      setSummary(`Not checked: ${name}`, true);
+      if (field === 'cron') reading.textContent = '';
+      results.innerHTML = html;
+      copyAll.hidden = true;
+      share.hidden = true;
+    };
+
+    async function run(how: 'type' | 'commit' | 'seed'): Promise<void> {
+      // Narrowed again: the guard in initRenewal() does not reach into this function.
+      if (!jobEl || !reading || !results || !copyAll || !share) return;
+      window.clearTimeout(typeTimer);
+      window.clearTimeout(errorTimer);
+      const mine = ++newest;
+      try {
+        const lib = await load();
+        if (mine !== newest) return;
+        const result = await lib.checkRenewal(readForm(), pasted ? { report: pasted, now: Date.now() } : undefined);
+        // An older answer that arrives late is dropped.
+        if (mine !== newest) return;
+        if (!result.ok) {
+          const html = lib.problemHtml(result);
+          if (how === 'type') errorTimer = window.setTimeout(() => showError(result.field, html), ERROR_HOLD_MS - DEBOUNCE_MS);
+          else showError(result.field, html);
+          return;
+        }
+        waiting = false;
+        clearErrors();
+        setSummary(result.summary, false);
+        if (result.job) jobEl.value = result.job;
+        if (result.description) reading.textContent = result.description;
+        const before = how === 'seed' ? new Map<string, string>() : snapshotValues(results);
+        results.innerHTML = lib.renewalHtml(result);
+        markChanged(results, before);
+        copyAll.dataset.copy = lib.copyAllText(result);
+        copyAll.hidden = false;
+        const hash = lib.buildRenewalHash(result);
+        share.dataset.copy = hash ? location.origin + location.pathname + hash : '';
+        share.hidden = hash === null;
+        // No link for these dates: then no word about what a link holds.
+        if (linkCaption) linkCaption.hidden = hash === null;
+      } catch (err) {
+        if (mine !== newest) return;
+        console.error('[RenewalCheck] failed:', err);
+        copyAll.hidden = true;
+        share.hidden = true;
+        setSummary('', true);
+        results.innerHTML = '<p class="cdr-error">The renewal check failed to load. Reload the page to try again.</p>';
+      }
+    }
+
+    /* ── Events ────────────────────────────────────────────────────────── */
+
+    // First use of the panel: load the code and give the copy buttons their text.
+    root.addEventListener(
+      'focusin',
+      () => {
+        if (newest === 0) void run('seed');
+        if (zoneList.childElementCount === 0 && typeof Intl.supportedValuesOf === 'function') {
+          zoneList.append(...Intl.supportedValuesOf('timeZone').map((zone) => new Option('', zone)));
+        }
+      },
+      { once: true },
+    );
+
+    root.addEventListener('click', (evt) => {
+      const chip = (evt.target as HTMLElement).closest<HTMLButtonElement>(CHIP_SELECTOR);
+      if (!chip) return;
+      const { form, exampleIdx, start: startAt, rule: kind, zone } = chip.dataset;
+      if (form) fillExample(Number(exampleIdx));
+      else {
+        if (startAt) start = startAt as RenewalForm['start'];
+        if (kind) rule = kind as RenewalForm['rule'];
+        if (zone) zoneEl.value = zone;
+        syncChipsByIndex(exampleChips, null);
+        syncForm();
+      }
+      linkNote.hidden = true;
+      void run('commit');
+    });
+
+    [dateEl, lifetimeEl, cronEl, zoneEl, daysEl].forEach((field) => {
+      field.addEventListener('input', () => {
+        if (field === cronEl && jobFrom === 'preset') {
+          const words = cronEl.value.trim().split(/\s+/);
+          if (words.length > (words[0].startsWith('@') ? 1 : 5)) jobFrom = 'auto';
+        }
+        waiting = true;
+        linkNote.hidden = true;
+        syncChipsByIndex(exampleChips, null);
+        syncForm();
+        window.clearTimeout(typeTimer);
+        window.clearTimeout(errorTimer);
+        typeTimer = window.setTimeout(() => void run('type'), DEBOUNCE_MS);
+      });
+      field.addEventListener('blur', () => {
+        if (waiting) void run('commit');
+      });
+      wireRunKeys(field, () => void run('commit'), { enter: 'run' });
+    });
+
+    jobEl.addEventListener('change', () => {
+      jobFrom = 'visitor';
+      syncChipsByIndex(exampleChips, null);
+      void run('commit');
+    });
+
+    onPasted = () => {
+      const has = (pasted?.certs.length ?? 0) > 0;
+      certChip.disabled = !has;
+      certNote.hidden = has;
+      if (start === 'certificate') void run('commit');
+    };
+
+    /* ── Time zone ─────────────────────────────────────────────────────── */
+    // Chrome still reports some zones under their old name.
+    const CANON: Record<string, string> = {
+      'Asia/Calcutta': 'Asia/Kolkata',
+      'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+      'Asia/Katmandu': 'Asia/Kathmandu',
+      'Asia/Rangoon': 'Asia/Yangon',
+      'Europe/Kiev': 'Europe/Kyiv',
+    };
+    const addOwnZone = (): void => {
+      const reported = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const own = CANON[reported] ?? reported;
+      const utcChip = zoneChips.querySelector<HTMLElement>(CHIP_SELECTOR);
+      if (own === 'UTC' || !utcChip) return;
+      const chip = utcChip.cloneNode() as HTMLElement;
+      chip.dataset.zone = own;
+      chip.textContent = `Browser (${own})`;
+      zoneChips.append(chip);
+      syncForm();
+    };
+    // The browser's first answer about its zone blocks a slow phone for about
+    // 200 ms, so it is asked when the card comes near, not while the page loads.
+    const nearby = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        nearby.disconnect();
+        addOwnZone();
+      },
+      { rootMargin: '200px' },
+    );
+    nearby.observe(root);
+
+    /* ── Getting here: the line under the decoder's input, or a link ───── */
+    const goTo = (): void => {
+      title.focus({ preventScroll: true });
+      root.scrollIntoView();
+    };
+    document.getElementById('cdr-jump')?.addEventListener('click', (evt) => {
+      evt.preventDefault(); // the address stays as it is
+      goTo();
+    });
+
+    async function openLink(): Promise<void> {
+      if (!location.hash.startsWith('#renew=')) return;
+      try {
+        const link = await (await load()).readRenewalHash(location.hash);
+        if (!link) return;
+        if (link.ok) {
+          fillForm(link.form);
+          syncChipsByIndex(exampleChips, null);
+        } else {
+          fillExample(0);
+          linkNote!.textContent = link.error;
+        }
+        linkNote!.hidden = link.ok;
+      } catch {
+        // run() says what went wrong.
+      }
+      await run('seed');
+      await decoderReady;
+      goTo();
+    }
+    window.addEventListener('hashchange', () => void openLink());
+    void openLink();
   }
 
   boot();

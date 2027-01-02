@@ -36,6 +36,11 @@ const MAX_VALUE_BYTES = 16 * 1024;
  * `PRIVATE KEY` matches every PEM label variant (RSA/EC/ENCRYPTED/OPENSSH) and
  * deliberately does NOT match `CERTIFICATE` or `PUBLIC KEY` — those are public
  * by definition and are the certificate decoder's actual input.
+ *
+ * They run on whole pasted files at every pause while typing, so each takes
+ * time in proportion to the text (`last-input-speed.test.ts`). The address
+ * pattern therefore asks for one character of the scheme, not for its start,
+ * and a JWT has a function of its own.
  */
 const SECRET_PATTERNS: readonly RegExp[] = [
   /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/,
@@ -45,13 +50,65 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\bAKIA[0-9A-Z]{16}\b/, //                         AWS access key id
   /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/, //             Slack tokens
   /\bsk-[A-Za-z0-9_-]{16,}\b/, //                    OpenAI / Anthropic style
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/, // JWT
-  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/, //  credentials in a URL
+  /[a-z0-9+.-]:\/\/[^\s/:@]*:[^\s/@]+@/, //          password in a URL, with or without a user name
 ];
 
-/** True when `value` contains something that looks like an issued credential. */
+/** Three parts joined by dots, of 8 characters and more; the first begins with `eyJ`. */
+function holdsJwt(text: string): boolean {
+  for (const run of text.match(/[\w.-]+/g) ?? []) {
+    const parts = run.split('.');
+    for (let i = 0; i + 2 < parts.length; i += 1) {
+      if (parts[i + 1].length >= 8 && parts[i + 2].length >= 8 && /\beyJ[\w-]{8}/.test(parts[i])) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * `kind: Secret` of a Kubernetes manifest, in YAML or JSON, anywhere in the
+ * value: a later document, an item of a List, flow style. Several tools store
+ * their input as JSON, so a line break may appear as the two characters `\n`
+ * and a quote as `\"`; both forms match. `SecretStore`, `SealedSecret` and
+ * `secretKeyRef` do not: they name a secret and hold none.
+ */
+const K8S_SECRET =
+  /(?:^|[^\w.-]|\\[nrt])kind\\{0,3}["']?(?:\s|\\[nrt])*:(?:\s|\\[nrt])*(?:[!&][\w!]*\s+)?\\{0,3}["']?Secret(?:List)?(?![\w.-])/i;
+
+/** True when `value` holds a Kubernetes Secret manifest. */
+export function holdsKubernetesSecret(value: string): boolean {
+  return K8S_SECRET.test(value);
+}
+
+/**
+ * A line break or tab as JSON writes it, also when JSON stands inside JSON.
+ * Left as it is, the `n` of `\n` sticks to the token after it, and `\b` no
+ * longer finds the start of the token.
+ */
+const JSON_ESCAPED_GAP = /\\(?:u[0-9a-fA-F]{4}|[nrtbf])/g;
+
+/**
+ * A percent-encoded ASCII character, as an address carries it. In `%3Dghp_…`
+ * the `D` sticks to the token, and `%3A%2F%2F` hides the address around a
+ * password. One character at a time, so text that is no valid encoding cannot
+ * throw.
+ */
+const PERCENT_ASCII = /%([0-7][0-9a-f])/gi;
+
+/**
+ * True when `value` contains something that looks like a credential, as it is
+ * or behind up to two layers of percent-encoding.
+ */
 export function looksSecret(value: string): boolean {
-  return SECRET_PATTERNS.some((re) => re.test(value));
+  let text = value;
+  for (let layer = 0; layer < 3; layer += 1) {
+    if (holdsKubernetesSecret(text)) return true;
+    const spaced = text.replace(JSON_ESCAPED_GAP, ' ');
+    if ([text, spaced].some((form) => holdsJwt(form) || SECRET_PATTERNS.some((re) => re.test(form)))) return true;
+    const next = text.replace(PERCENT_ASCII, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    if (next === text) return false;
+    text = next;
+  }
+  return false;
 }
 
 export interface LastInputEntry {
@@ -139,6 +196,12 @@ export function recordLastInput(
   );
   const kept = sortedOldestFirst.slice(sortedOldestFirst.length - MAX_SLUGS);
   return { v: 1, entries: Object.fromEntries(kept) };
+}
+
+/** The store without `slug`; the same store when it holds nothing for it. */
+export function forgetLastInput(store: LastInputStore, slug: string): LastInputStore {
+  if (!Object.hasOwn(store.entries, slug)) return store;
+  return { v: 1, entries: Object.fromEntries(Object.entries(store.entries).filter(([s]) => s !== slug)) };
 }
 
 /** The last input recorded for `slug`, or null if none / malformed slug. */

@@ -2,6 +2,7 @@
 title: "Testes unitários de regras Loki: a lacuna do promtool"
 description: "O Prometheus tem o promtool test rules. O Loki não tem nada equivalente. Por que testar regras de alerta em LogQL importa e como fechar essa lacuna hoje."
 pubDate: 2026-04-15
+updatedDate: 2027-01-02
 tags: ["loki", "observability", "testing"]
 lang: pt-br
 translationOf: "unit-testing-loki-alert-rules"
@@ -44,23 +45,19 @@ tests:
   - name: panic in api logs fires PanicDetected
     # Synthetic log streams replayed through the LogQL engine.
     input_streams:
-      - labels: '{app="api", env="prod"}'
-        entries:
-          - { ts: "2026-06-08T10:00:30Z", line: "level=info msg=ok" }
-          - { ts: "2026-06-08T10:01:10Z", line: "level=error msg=panic: nil map" }
-          - { ts: "2026-06-08T10:02:40Z", line: "level=error msg=panic: nil map" }
-
-    # Evaluate the rule group at this instant.
-    eval_time: 2026-06-08T10:05:00Z
+      - stream: { app: api, env: prod }
+        logs:
+          - "30s    level=info msg=ok"
+          - "1m10s  level=error msg=panic: nil map"
+          - "2m40s  level=error msg=panic: nil map"
 
     alert_rule_test:
-      - alertname: PanicDetected
+      # Evaluate the rule group at this point, counted from zero.
+      - eval_time: 5m
+        alertname: PanicDetected
         # What we expect the ruler to emit at eval_time.
         exp_alerts:
-          - exp_labels:
-              app: api
-              env: prod
-              severity: critical
+          - exp_labels: { app: api, env: prod, severity: critical }
             exp_annotations:
               summary: "Panic detected in api"
 ```
@@ -81,13 +78,13 @@ groups:
           summary: "Panic detected in {{ $labels.app }}"
 ```
 
-Lidos em conjunto, o teste diz: dadas duas linhas de panic na janela de cinco minutos anterior a `10:05`, a expressão `count_over_time(...) > 1` deve ser verdadeira, e o ruler deve emitir um alerta `PanicDetected` carregando `severity=critical` e as labels `app`/`env` do stream. Inverta a entrada para uma única linha de panic, ou mova uma entrada para fora da janela `[5m]`, e `exp_alerts` fica vazio — o teste agora protege tanto o caso de disparo quanto o de não disparo.
+Lidos em conjunto, o teste diz: dadas duas linhas de panic nos cinco minutos anteriores a `5m`, a expressão `count_over_time(...) > 1` deve ser verdadeira, e o ruler deve emitir um alerta `PanicDetected` carregando `severity=critical` e as labels `app`/`env` do stream. Inverta a entrada para uma única linha de panic, ou mova uma entrada para fora da janela `[5m]`, e o alerta deixa de disparar, então este teste falha com "Expected 1 alert(s), but 0 fired." (esperava 1 alerta, mas 0 dispararam). Escreva esse caso como um segundo teste com `exp_alerts: []` e você protege tanto o caso de disparo quanto o de não disparo.
 
 Esse é o formato que toda equipe que o pediu no rastreador do Loki vem descrevendo — veja os pedidos de longa data nas issues do Loki [#7655](https://github.com/grafana/loki/issues/7655) e [#16659](https://github.com/grafana/loki/issues/16659), onde a comunidade apontou repetidamente que um teste unitário no estilo do promtool para regras LogQL simplesmente ainda não existe.
 
 ## Fechando a lacuna hoje
 
-Você não precisa esperar o upstream entregar isso. O **AlertLint** roda exatamente esse loop de teste no seu navegador: cole suas regras de alerta e de gravação do Loki, defina `input_streams`, declare seus `exp_alerts` e afirme passou ou falhou antes que a regra chegue ao ruler. Tudo é avaliado no lado do cliente — suas regras e logs nunca saem do dispositivo — então você pode integrá-lo à revisão sem tocar na infraestrutura nem enviar dados a lugar algum.
+Você não precisa esperar o upstream entregar isso. O **AlertLint** roda esse loop no seu navegador para o caso comum: seletores de stream, filtros de linha, `count_over_time` ou `rate`, `sum by` e um limiar. Parsers como `| logfmt` e razões ainda não são suportados, e ele avisa isso. Cole suas regras de alerta e de gravação do Loki, defina `input_streams`, declare seus `exp_alerts` e afirme passou ou falhou antes que a regra chegue ao ruler. Tudo é avaliado no lado do cliente — suas regras e logs nunca saem do dispositivo — então você pode integrá-lo à revisão sem tocar na infraestrutura nem enviar dados a lugar algum.
 
 Se você já colocou um alerta do Loki em produção e torceu para que funcionasse, este é o passo que estava faltando.
 

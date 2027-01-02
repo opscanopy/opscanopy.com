@@ -2,6 +2,7 @@
 title: "Por que a sua condição \"if\" do GitHub Actions sempre roda"
 description: "Sua condição if do GitHub Actions sempre roda como verdadeira? É a armadilha do texto literal: qualquer texto fora de ${{ }} vira uma string truthy."
 pubDate: 2026-06-14
+updatedDate: 2027-01-02
 tags: ["github-actions", "ci-cd"]
 relatedTool:
   name: "Testador de Expressões e Gatilhos do GitHub Actions"
@@ -37,53 +38,35 @@ A correção é escrever **uma** expressão sem chaves e sem texto perdido:
   run: ./deploy.sh
 ```
 
-A mesma armadilha te pega quando você coloca a condição *inteira* entre aspas:
+Aspas em volta do valor *inteiro* são inofensivas. O YAML as remove antes de o GitHub ler a linha, então `if: "${{ steps.check.outputs.changed == 'true' }}"` é uma única expressão e funciona. A armadilha é texto **entre ou depois** das chaves, nunca as aspas. Quando copiar uma linha dessas para o testador abaixo, deixe de fora as aspas externas: ali nenhum parser de YAML as remove.
 
-```yaml
-# BAD — the entire condition is a quoted string literal, always truthy
-- if: "${{ steps.check.outputs.changed == 'true' }}"
-  run: ./build.sh
-```
+Regra prática: **em um `if:`, escreva uma única expressão, sem chaves.** Se você usar `${{ }}`, coloque a condição inteira dentro de um só par. Quando a condição começa com `!`, [o GitHub pede as chaves, ou então aspas ou parênteses](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idif), porque `!` é um caractere reservado em YAML.
 
-Envolver a expressão em aspas faz com que o valor do YAML seja uma string simples. O GitHub encontra um `${{ }}` dentro dela, substitui o resultado e você volta a ter uma string não vazia. Remova as aspas e as chaves:
-
-```yaml
-# FIXED
-- if: steps.check.outputs.changed == 'true'
-  run: ./build.sh
-```
-
-Regra prática: **em um `if:`, não há `${{ }}` e não há aspas ao redor.** Apenas a expressão. As chaves servem para interpolar valores em `run:`, `name:` e `with:` — não para condições.
-
-Você pode colar qualquer uma dessas no [Testador de Expressões e Gatilhos do GitHub Actions](/github-actions-expression-tester/) e vê-lo sinalizar o vazamento de texto literal antes de você fazer o push — ele avisa exatamente sobre esse padrão (está registrado como [actions/runner#1173](https://github.com/actions/runner/issues/1173), o bug com mais reações no repositório do runner).
+Cole o primeiro exemplo no [Testador de Expressões e Gatilhos do GitHub Actions](/github-actions-expression-tester/) e veja-o sinalizar o texto literal antes do push. O comportamento está documentado em [actions/runner#1173](https://github.com/actions/runner/issues/1173).
 
 ![Uma condição if do GitHub Actions que é sempre verdadeira porque retorna uma string truthy, ao lado da expressão booleana corrigida](/blog/github-actions-if-condition-always-true-diagram.svg)
 
-## O `success()` implícito que desaparece quando você adiciona um `if:`
+## O `success()` implícito continua valendo quando você adiciona um `if:`
 
-Aqui está a segunda surpresa, e é a razão de "meu passo condicional roda mesmo que o passo anterior tenha falhado".
+Aqui está a segunda surpresa, e é a razão de "meu passo de limpeza é pulado quando o build falha".
 
 Todo passo e job tem uma **condição `success()` implícita**. Sem nenhum `if:`, um passo só roda se tudo antes dele tiver sido bem-sucedido. É por isso que os pipelines param na primeira falha sem você escrever nada.
 
-No instante em que você adiciona um `if:` *personalizado*, esse `success()` implícito **some**. A sua condição passa a ser *toda* a verdade.
+Adicionar um `if:` personalizado **não** o remove. [O GitHub continua exigindo `success()`](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions), a menos que a sua condição chame ela mesma uma função de status: `success()`, `always()`, `failure()` ou `cancelled()`.
 
 ```yaml
-# BAD — you wanted "on main", but you deleted the implicit success() guard
+# Runs on main, and only when everything before it succeeded
 - name: Notify on main
   if: github.ref == 'refs/heads/main'
-  run: ./notify.sh   # now runs on main EVEN IF the build above failed
-```
-
-Se você ainda quer que o passo exija sucesso, diga isso explicitamente:
-
-```yaml
-# FIXED — re-add the success() guard you lost
-- name: Notify on main
-  if: success() && github.ref == 'refs/heads/main'
   run: ./notify.sh
+
+# Runs on main even after a failure: always() replaces the default
+- name: Upload logs
+  if: always() && github.ref == 'refs/heads/main'
+  run: ./upload-logs.sh
 ```
 
-É também por isso que as pessoas ficam confusas quando um passo de "limpeza" roda apenas em caso de sucesso, quando elas queriam que ele rodasse de qualquer forma — a proteção implícita ainda está lá até que elas adicionem `always()`.
+É por isso que um passo de "limpeza" com uma condição comum é pulado depois de uma falha: a proteção continua lá até você escrever `always()`.
 
 ![Ilustração synthwave: um terminal CRT retrô cuja condição if é convertida em uma string truthy, fazendo cada execução atravessar o portão direto para TRUE](/blog/in-content/github-actions-if-condition-always-true.webp)
 
@@ -96,28 +79,10 @@ Essas quatro funções de status decidem *se o passo leva em conta os resultados
 - **`always()`** — verdadeiro incondicionalmente; o passo roda mesmo que um passo anterior tenha falhado *ou que o workflow tenha sido cancelado*. Use para limpezas que precisam sempre acontecer.
 - **`cancelled()`** — verdadeiro apenas quando o workflow foi cancelado.
 
-O erro clássico é combinar `always()` com outra condição usando `&&` e esperar que ele ainda rode em caso de cancelamento — ele roda, mas as pessoas frequentemente querem o oposto:
+Para um alerta apenas em caso de falha:
 
 ```yaml
-# BAD — "always upload logs, but only on main" — this does NOT short-circuit on failure
-- name: Upload logs
-  if: github.ref == 'refs/heads/main'
-  run: ./upload-logs.sh   # skipped when the build fails, because implicit success() is gone... wait, no — it's gone, so it runs? See below.
-```
-
-Para ser preciso sobre esse último caso: como você forneceu um `if:` personalizado, o `success()` implícito é descartado, então o passo roda na `main` *independentemente* de o build ter passado ou não. Se você realmente quer "enviar os logs na main, com sucesso ou falha", é exatamente isso que você tem — mas torne a intenção explícita para que o próximo leitor não fique adivinhando:
-
-```yaml
-# FIXED — explicit: run on main whether the build passed or failed
-- name: Upload logs
-  if: always() && github.ref == 'refs/heads/main'
-  run: ./upload-logs.sh
-```
-
-E para um alerta apenas em caso de falha:
-
-```yaml
-# FIXED — only when something upstream broke
+# Runs only when something before it failed
 - name: Alert
   if: failure()
   run: ./page-oncall.sh
@@ -146,21 +111,21 @@ ${{ 'abc' == 0 }}       # false — 'abc' is NaN, NaN != anything
 
 **`&&` e `||` retornam operandos, não booleanos.** Assim como no JavaScript, `a && b` retorna `b` se `a` for truthy, caso contrário retorna `a`. Isso é ótimo para valores padrão (`inputs.name || 'default'`), mas significa que `if: inputs.flag && 'yes'` é avaliado como a string `'yes'` — truthy — e não como um booleano limpo.
 
-Os valores falsy são exatamente: `false`, `0`, `''` (string vazia) e `null`. Todo o resto — incluindo as strings `'false'` e `'0'`... espere: `'0'` é falsy porque é convertido para o número `0`, mas `'false'` é uma **string não vazia que não é convertida em número**, então `${{ 'false' }}` é **truthy**. Esse único fato causa mais bugs do tipo "minha entrada booleana é sempre verdadeira" do que qualquer outro:
+[Os valores falsy](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#literals) são exatamente: `false`, `0`, `-0`, `''` (string vazia) e `null`. Todo o resto é truthy, incluindo as strings `'false'` e `'0'`. Esse único fato causa muitos bugs do tipo "minha entrada booleana é sempre verdadeira", porque [`github.event.inputs` guarda toda entrada como string](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch), enquanto `inputs` mantém um booleano como booleano:
 
 ```yaml
-# BAD — workflow_dispatch inputs are STRINGS; 'false' is truthy
+# GOOD — with `type: boolean`, `inputs.deploy` is a real boolean
 on:
   workflow_dispatch:
     inputs:
       deploy: { type: boolean }
 jobs:
   go:
-    if: inputs.deploy   # with type: boolean this is fine...
+    if: inputs.deploy
 ```
 
 ```yaml
-# BAD — but if the value arrives as a string 'false', this always runs
+# BAD — the same input through `github.event.inputs` is a string
 - if: github.event.inputs.deploy   # string 'false' is truthy!
   run: ./deploy.sh
 ```

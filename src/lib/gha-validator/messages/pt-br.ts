@@ -12,6 +12,9 @@ export const ptBr: Messages = {
   'runner.title': 'O job “{job}” pede o runner “{label}”, que parece um erro de digitação de “{near}”.',
   'runner.detail': 'O GitHub não tem um runner hospedado com esse nome. A menos que você tenha um runner auto-hospedado ou personalizado com exatamente esse nome, o job fica na fila e nunca começa.',
   'runner.fix': 'Escreva `{near}`. Se o nome que está no seu arquivo é o do seu próprio runner, ignore este aviso.',
+  'runnerEnd.title': 'O job “{job}” usa o runner “{label}”. A data de fim informada pelo GitHub é {date}.',
+  'runnerEnd.detail': 'A partir desse dia, o GitHub não inicia nenhum job com esse nome de runner, e mesmo antes as interrupções de teste programadas podem fazer jobs falharem. Um runner auto-hospedado com o mesmo nome continua funcionando.',
+  'runnerEnd.fix': 'Use `{next}` e execute o workflow uma vez para ver se ele continua terminando com sucesso. Anúncio do GitHub: {page}',
   'actionRef.title': 'O passo {step} do job “{job}” usa “{action}” sem versão.',
   'actionRef.detail': 'Uma ação de outro repositório precisa de uma versão depois do sinal @. Sem ela, o GitHub rejeita o arquivo de workflow, e nada dele é executado.',
   'actionRef.fix': 'Escreva `{action}@<full-commit-SHA>`. Uma tag de versão também funciona, mas o dono dela pode movê-la para outro código.',
@@ -40,7 +43,7 @@ export const ptBr: Messages = {
   'list.more': 'Outros achados que não são exibidos: {count}',
   'verdict.cleanTitle': 'Nenhum problema encontrado.',
   'verdict.checkedLabel': 'Verificado:',
-  'verdict.checked': 'sintaxe YAML; nomes dos triggers; chaves do workflow, dos jobs e dos passos; nomes de runners do GitHub escritos errado em runs-on; ações sem versão; nomes de contextos, passos e variáveis de matriz nas expressões; fusos horários dos agendamentos; erros comuns de segurança.',
+  'verdict.checked': 'sintaxe YAML; nomes dos triggers; chaves do workflow, dos jobs e dos passos; nomes de runners do GitHub escritos errado ou descontinuados em runs-on; ações sem versão; nomes de contextos, passos e variáveis de matriz nas expressões; fusos horários dos agendamentos; erros comuns de segurança.',
   'verdict.notCheckedLabel': 'Não verificado:',
   'verdict.notChecked': 'o código de shell nos passos run; as entradas das ações; a sintaxe das expressões e os nomes das funções; se uma chave ou um contexto é permitido no lugar em que aparece; os ids de passos em wait e cancel; as chaves de mesclagem do YAML (<<); se as ações, os secrets e as variáveis existem; se o workflow termina com sucesso quando é executado.',
 };

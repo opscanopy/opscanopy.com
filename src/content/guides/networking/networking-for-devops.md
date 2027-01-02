@@ -631,7 +631,7 @@ TLS 1.3 reduces the handshake to 1 round-trip (1-RTT), and supports 0-RTT resump
 An X.509 certificate binds a public key to a domain name (or wildcard like `*.example.com`), signed by a Certificate Authority (CA) that browsers and operating systems trust. Key fields:
 
 - **Subject / CN (Common Name):** The hostname the cert covers
-- **SAN (Subject Alternative Names):** Additional hostnames (modern certs use SAN; CN alone is deprecated)
+- **SAN (Subject Alternative Names):** Additional hostnames (modern certs use SAN; [CN alone is deprecated](/blog/certificate-name-mismatch/))
 - **Issuer:** The CA that signed the certificate
 - **Validity period:** `Not Before` / `Not After` — expiry causes widespread outages
 - **Key usage / Extended Key Usage:** Restricts what the cert can be used for

@@ -2,6 +2,7 @@
 title: "How to Convert a docker run Command to docker-compose.yml"
 description: "Convert any docker run command to a docker-compose.yml service, flag by flag — ports, volumes, environment, restart and more. A practical, copy-paste guide."
 pubDate: 2026-06-09
+updatedDate: 2027-01-02
 tags: ["docker","docker-compose","containers"]
 relatedTool:
   name: "Docker Run to Compose"
@@ -89,7 +90,7 @@ ports:
   - "5432:5432"
 ```
 
-The quotes are not optional. A bare `5432:5432` is read by YAML 1.1 parsers as a sexagesimal (base-60) number, which silently corrupts the mapping. This is one of the most common hand-conversion bugs, so always quote ports.
+Quote every port. Older YAML readers turn a pair of small numbers such as `22:22` into a base-60 number, and quotes cost nothing.
 
 ### -v / --volume and --mount → volumes
 
@@ -101,7 +102,7 @@ volumes:
   - /data:/usr/share/nginx/html:ro
 ```
 
-A long-form `--mount type=bind,source=/data,target=/app,readonly` is reduced to the same short `source:target:ro` shape. Named volumes and bind mounts are preserved exactly as written — converting doesn't invent a top-level `volumes:` declaration you didn't ask for (more on that in the gotchas).
+A long-form `--mount type=bind,source=/data,target=/app,readonly` is reduced to the same short `source:target:ro` shape. Both kinds are preserved exactly as written. A named volume such as `pgdata` also gets a top-level `volumes:` entry, because Compose refuses the file without it (more on that in the gotchas).
 
 ### -e / --env-file → environment / env_file
 
@@ -132,15 +133,25 @@ user: 1000:1000
 
 ### --network → networks (or network_mode)
 
-A named network becomes a `networks:` list entry. But `host` and `none` are special — they're network *modes*, not networks, so they map to `network_mode` instead:
+A named network becomes a `networks:` list entry, plus a top-level `networks:` entry that declares it. But `host` and `none` are special — they're network *modes*, not networks, so they map to `network_mode` instead:
 
 ```yaml
-# docker run --network backend
+# docker run --network backend myorg/api:1.4.0
+services:
+  app:
+    image: myorg/api:1.4.0
+    networks:
+      - backend
 networks:
-  - backend
+  backend:
+```
 
-# docker run --network host
-network_mode: host
+```yaml
+# docker run --network host myorg/api:1.4.0
+services:
+  app:
+    image: myorg/api:1.4.0
+    network_mode: host
 ```
 
 ### --cap-add, --cap-drop, --add-host
@@ -168,7 +179,7 @@ docker run --health-cmd "redis-cli ping" \
 
 ```yaml
 healthcheck:
-  test: "CMD-SHELL redis-cli ping"
+  test: ["CMD-SHELL", "redis-cli ping"]
   interval: 10s
   timeout: 3s
   retries: 5
@@ -228,31 +239,35 @@ services:
       - NET_ADMIN
     cap_drop:
       - ALL
+networks:
+  backend: {}
 ```
 
-Notice what carried over and what didn't. `--name api` set both the service key and `container_name`. The port is quoted. `-d` is gone — you'll start this with `docker compose up -d`. Everything else is a direct flag-to-key translation in the fixed, readable order Compose conventions expect.
+Notice what carried over and what didn't. `--name api` set both the service key and `container_name`. The port is quoted. `backend` is listed under the service and declared at the top level; if the network exists already, write [`external: true`](https://docs.docker.com/reference/compose-file/networks/#external) in place of `{}`. `-d` is gone — you'll start this with `docker compose up -d`. Everything else is a direct flag-to-key translation in the fixed, readable order Compose conventions expect.
 
 ## Gotchas when you convert docker run -p -v -e to compose
 
 The mapping is mechanical, but a handful of details trip people up.
 
-**Named volumes vs bind mounts.** Both use the same `-v` syntax, so they land in the same `volumes:` list — but they mean different things. `-v /data:/app` is a *bind mount* of a host path; `-v pgdata:/app` is a *named volume* managed by Docker. A bare relative or absolute path with a leading `/` (or `.`) is a bind mount; a bare name is a volume. Converting keeps the string exactly as written and does **not** synthesize the top-level `volumes:` block that named volumes technically need. Compose will create an anonymous-ish volume implicitly, but if you want it explicit and shareable, add it yourself:
+**Named volumes vs bind mounts.** Both use the same `-v` syntax, so they land in the same `volumes:` list — but they mean different things. `-v /data:/app` is a *bind mount* of a host path; `-v pgdata:/app` is a *named volume* managed by Docker. A bare relative or absolute path with a leading `/` (or `.`) is a bind mount; a bare name is a volume. The converter keeps the string as written and adds the top-level `volumes:` entry, because Compose refuses a named volume that is not declared:
 
 ```yaml
 services:
   db:
     image: postgres:16
+    environment:
+      - POSTGRES_PASSWORD=change-me
     volumes:
       - pgdata:/var/lib/postgresql/data
 volumes:
   pgdata:
 ```
 
-**Environment precedence.** If you use both `environment` and `env_file`, values set inline in `environment` win over the same key in an env file. And neither overrides a variable that's already set in the shell when you run `docker compose up` unless you reference it. Keep secrets out of `environment:` (it's committed) and in `env_file:` (gitignored) — and verify the file's keys with the [Env Example Checker](/env-example-checker/) before you ship.
+**Environment precedence.** If you use both `environment` and `env_file`, values set inline in `environment` win over the same key in an env file. A variable in your shell [does not reach the container on its own](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/). It does when you write `KEY` without a value or `${KEY}`. Keep secrets out of `environment:` (it's committed) and in `env_file:` (gitignored) — and verify the file's keys with the [Env Example Checker](/env-example-checker/) before you ship.
 
 **host and none network modes.** As covered above, `--network host` and `--network none` are not networks — they're modes. Putting `host` under a `networks:` list is invalid; it has to be `network_mode: host`. This is the kind of thing easy to miss by hand because the flag spelling is identical to a normal `--network backend`.
 
-**Ports: publish vs expose.** `-p` *publishes* a port to the host (`ports:`), which is what you almost always mean. There is no `-p`-without-a-host-side equivalent of Compose's `expose:` (container-to-container only, no host binding) — `expose` comes from the image's `EXPOSE` directive or an explicit `expose:` key, not from `docker run -p`. Don't reach for `expose:` when converting a `-p` flag; you want `ports:`.
+**Ports: publish vs expose.** `-p` *publishes* a port to the host (`ports:`), which is what you almost always mean. [`docker run --expose`](https://docs.docker.com/reference/cli/docker/container/run/#publish) is the equivalent of Compose's `expose:` (container-to-container only). `-p` is not. Don't reach for `expose:` when converting a `-p` flag; you want `ports:`.
 
 ## Convert it instantly
 
@@ -260,4 +275,4 @@ The rules above are everything you need to do this by hand. But hand-conversion 
 
 The [Docker Run to Compose converter](/docker-run-to-compose/) does the mechanical translation for you. It tokenizes the command the way a shell would — honoring quotes, bundled short flags like `-it`, and backslash-newline continuations — maps each flag onto the matching Compose key, and emits deterministic YAML. Flags with no equivalent (`--rm`, `-d`) come back as warnings instead of silently vanishing, so nothing disappears without you knowing. It also runs in reverse: paste a Compose service and get an equivalent `docker run` line back.
 
-Everything happens in your browser, so you can paste commands that name private registries or carry secret-bearing `-e` values without anything leaving the tab. Paste your command, read the warnings, and commit the result.
+Everything happens in your browser, so you can paste commands that name private registries or carry secret-bearing `-e` values without anything leaving the tab. Paste one command at a time, starting with `docker run`, read the warnings, and commit the result.

@@ -2,6 +2,7 @@
 title: "Comment lire une requête PromQL"
 description: "Une requête PromQL se lit de l'intérieur vers l'extérieur, et non de gauche à droite. Les quatre couches : sélecteurs, plages, fonctions et agrégations."
 pubDate: 2026-06-08
+updatedDate: 2027-01-02
 tags: ["promql", "prometheus", "observability"]
 lang: fr
 translationOf: "reading-promql"
@@ -111,9 +112,10 @@ En clair : **la latence des requêtes au p99 par route sur les 5 dernières minu
 ## Quelques pièges qu'il vaut la peine de connaître
 
 - **Agréger avant d'appliquer rate.** `rate(sum(...))` est presque toujours un bug. Appliquez d'abord `rate`, puis `sum` — additionner des compteurs à travers des remises à zéro donne n'importe quoi. La forme correcte est `sum(rate(...))`.
-- **Laisser tomber `le`.** `histogram_quantile` a besoin que le label `le` soit intact, votre clause `by (...)` doit donc l'inclure.
-- **Les comparaisons filtrent, elles ne se contentent pas de colorer.** `rate(...)[5m]) > 0` ne renvoie pas de booléens — elle *écarte* chaque série où la condition est fausse. C'est ainsi que vous construisez les expressions d'alerte.
+- **Laisser tomber `le`.** Sur un histogramme classique, `histogram_quantile` a besoin que le label `le` soit intact, votre clause `by (...)` doit donc l'inclure. Les histogrammes natifs n'ont pas de label `le` ([documentation de Prometheus](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile)).
+- **Les comparaisons filtrent, elles ne se contentent pas de colorer.** `rate(...[5m]) > 0` ne renvoie pas de booléens (sauf si vous écrivez [`> bool 0`](https://prometheus.io/docs/prometheus/latest/querying/operators/#comparison-binary-operators)) — elle *écarte* chaque série où la condition est fausse. C'est ainsi que vous construisez les expressions d'alerte.
 - **Confusion entre instantané et plage.** Passer un vecteur instantané là où une fonction attend un vecteur de plage (ou inversement) est l'erreur d'analyse la plus courante. Si une fonction se plaint, vérifiez vos crochets.
+- **Déboguer une requête qui n'a jamais été exécutée.** Si tous les panneaux d'un tableau de bord sont vides et affichent `Datasource ${DS_PROMETHEUS} was not found` (datasource introuvable), le PromQL n'est pas en cause : le JSON du tableau de bord contient encore un placeholder d'export là où devrait se trouver l'uid d'un datasource. [Cette erreur a son propre article](/fr/blog/grafana-datasource-was-not-found/).
 
 ## Décodez n'importe quelle requête en quelques secondes
 

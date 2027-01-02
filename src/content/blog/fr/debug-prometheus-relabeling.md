@@ -2,7 +2,7 @@
 title: "Déboguer relabel_configs quand Prometheus perd une cible"
 description: "Une cible a disparu après le relabeling ? Déboguez relabel_configs face à metric_relabel_configs, l'ancrage des regex et la logique keep/drop."
 pubDate: 2026-06-16
-updatedDate: 2026-10-04
+updatedDate: 2027-01-02
 tags: ["prometheus","observability","relabeling"]
 lang: fr
 translationOf: "debug-prometheus-relabeling"
@@ -19,7 +19,7 @@ Vous avez ajouté un nouvel exporter, rechargé Prometheus, ouvert `/targets`, e
 
 Il y a deux défaillances distinctes, et il est utile de les nommer avant de commencer à creuser.
 
-La première est la **cible supprimée** : elle n'apparaît jamais sous `/targets`, pas même dans un état « down ». La découverte de services l'a trouvée, mais une règle `keep` ou `drop` l'a écartée avant l'exécution du scrape. Prometheus ne consigne rien à ce sujet — de son point de vue, rien ne s'est mal passé.
+La première est la **cible supprimée** : elle n'apparaît jamais sous `/targets`, pas même dans un état « down ». La découverte de services l'a trouvée, mais une règle `keep` ou `drop` l'a écartée avant l'exécution du scrape. Prometheus ne consigne rien à ce sujet — de son point de vue, rien ne s'est mal passé. Vous pouvez tout de même la demander à l'API, comme le montre la suite.
 
 La seconde est le **label disparu** : la cible est scrapée correctement, mais un label que vous attendiez a disparu, ou a été écrasé par quelque chose d'inattendu. Vous le constatez dans `/targets` (survolez les labels) ou en interrogeant les séries et en remarquant que la dimension sur laquelle vous vouliez regrouper n'y est pas.
 
@@ -128,7 +128,7 @@ Il vous faut une regex qui prenne en compte le `;`, par exemple `api;.*`. Un lab
   target_label: __address__
 ```
 
-C'est la plus insidieuse, car un `instance` ou un `__address__` vide ne déclenche aucune erreur — il produit simplement une cible impossible à scraper, ou qui entre en collision avec une autre.
+C'est la plus insidieuse, car un `instance` vide ne déclenche aucune erreur : la cible entre simplement en collision avec une autre. Un `__address__` vide, c'est différent : Prometheus [consigne « Creating target failed »](https://github.com/prometheus/prometheus/blob/v3.17.0/scrape/scrape.go#L459) et ne scrape rien.
 
 ## Un workflow de débogage
 
@@ -136,7 +136,7 @@ Lorsqu'une cible est absente, procédez de haut en bas. Tout l'enjeu consiste à
 
 ### 1. Récupérer les labels de la cible, y compris les __meta_
 
-Prometheus expose les labels de découverte d'avant relabeling — les labels `__meta_*` — mais uniquement pour les cibles ayant survécu au relabeling ; une cible entièrement supprimée n'apparaît donc pas. L'astuce consiste à recharger en retirant temporairement les règles de relabeling (ou en les réduisant à un unique `keep` permissif), puis à lire les labels de découverte bruts :
+Prometheus [conserve les labels d'avant relabeling](https://prometheus.io/docs/prometheus/latest/querying/api/#targets), l'ensemble `__meta_*`, pour les cibles actives **et** pour les cibles supprimées. Vous n'avez pas besoin de modifier les règles :
 
 ```bash
 # Show discovered labels for the job, including the __meta_* set the
@@ -147,12 +147,14 @@ curl -s 'localhost:9090/api/v1/targets?state=active' \
         | .discoveredLabels'
 ```
 
-`discoveredLabels` est l'entrée de vos `relabel_configs`. `labels` en est la sortie. Si une cible est entièrement supprimée, vous pouvez aussi lire directement l'état de la découverte de services :
+`discoveredLabels` est l'entrée de vos `relabel_configs`. `labels` en est la sortie. Pour une cible entièrement supprimée, demandez les cibles supprimées :
 
 ```bash
-curl -s localhost:9090/api/v1/targets/metadata >/dev/null  # sanity check API is up
-curl -s 'localhost:9090/service-discovery' # the SD page shows pre-relabel labels
+curl -s 'localhost:9090/api/v1/targets?state=dropped' \
+  | jq '.data.droppedTargets[].discoveredLabels'
 ```
+
+La même liste figure sur la page **Service Discovery** de l'interface web. Si vous avez défini `keep_dropped_targets`, les deux ne montrent les cibles supprimées que jusqu'à cette limite.
 
 ### 2. Tester les règles sur ces labels
 

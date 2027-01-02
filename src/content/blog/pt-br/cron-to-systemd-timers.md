@@ -2,7 +2,7 @@
 title: "Migrando do cron para os timers do systemd"
 description: "Converta entradas de crontab em units .timer e .service do systemd: sintaxe OnCalendar, logging, atrasos randomizados, execuções de recuperação e pegadinhas."
 pubDate: 2026-05-20
-updatedDate: 2026-10-04
+updatedDate: 2027-01-02
 tags: ["systemd", "cron", "linux"]
 lang: pt-br
 translationOf: "cron-to-systemd-timers"
@@ -94,16 +94,10 @@ A parte mais difícil da migração é o campo de agendamento, porque o systemd 
 Também existem atalhos convenientes — `hourly`, `daily`, `weekly`, `monthly` — então `OnCalendar=daily` é equivalente à meia-noite todos os dias. O comando mais útil de todos durante a migração é o `systemd-analyze calendar`, que faz o parse de uma expressão e mostra os próximos horários de disparo:
 
 ```bash
-$ systemd-analyze calendar --iterations=3 'Mon..Fri *-*-* 09:00:00'
-  Original form: Mon..Fri *-*-* 09:00:00
-Normalized form: Mon..Fri *-*-* 09:00:00
-    Next elapse: Mon 2026-06-08 09:00:00 UTC
-       From now: 4h 12min left
-       (next 3)  Tue 2026-06-09 09:00:00 UTC
-                 Wed 2026-06-10 09:00:00 UTC
+systemd-analyze calendar --iterations=3 'Mon..Fri *-*-* 09:00:00'
 ```
 
-Se essa saída corresponder ao que a sua linha do cron fazia, o agendamento está correto. Se não corresponder, você pegou o bug antes que ele fosse para produção.
+A opção [`--iterations=3`](https://man7.org/linux/man-pages/man1/systemd-analyze.1.html) pede os próximos três horários em vez de um. Se eles corresponderem ao que a sua linha do cron fazia, o agendamento está correto. Se não corresponderem, você pegou o bug antes que ele fosse para produção.
 
 ## Convertendo cron para systemd: os agendamentos que não mapeiam um para um
 
@@ -175,8 +169,10 @@ sudo systemctl start backup.service  # trigger a manual run to test now
 
 `systemctl start backup.service` executa o job imediatamente, de forma independente do agendamento — a maneira mais limpa de confirmar que a metade do service funciona antes de confiar no timer.
 
+Se o job renova certificados, confira também as datas: a partir de 10 de fevereiro de 2027, os certificados Let’s Encrypt valem 64 dias em vez de 90. [Sua renovação ainda funciona?](/pt-br/blog/lets-encrypt-64-day-certificates/) mostra quais agendamentos chegam tarde demais.
+
 ## Não traduza cada campo na mão
 
-A parte mecânica — transformar cinco campos do cron em uma linha `OnCalendar` e montar o par `.timer`/`.service` — é exatamente o tipo de coisa fácil de errar sutilmente na mão, especialmente com valores de passo, intervalos e casos extremos de dia da semana. Nosso **Cron to systemd Converter** faz isso no navegador: cole uma linha de crontab e obtenha uma unit de timer e de service pronta para editar, com a expressão `OnCalendar` correta e notas de migração, sem nada enviado para lugar nenhum.
+A parte mecânica — transformar cinco campos do cron em uma linha `OnCalendar` e montar o par `.timer`/`.service` — é exatamente o tipo de coisa fácil de errar sutilmente na mão, especialmente com valores de passo, intervalos e casos extremos de dia da semana. Nosso **Cron to systemd Converter** faz isso no navegador: cole um crontab, uma linha de cada vez, e obtenha uma unit de timer e de service pronta para editar, com a expressão `OnCalendar` correta e notas de migração, sem nada enviado para lugar nenhum.
 
 [Converta seu crontab para timers do systemd →](/cron-to-systemd/)

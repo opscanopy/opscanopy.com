@@ -1572,3 +1572,74 @@ describe('lintDashboard({ now })', () => {
     expect(one(a, 'time-range-absurd').message).toContain('"now-5y" to "now"');
   });
 });
+
+describe('GR1: refIds in an expression query', () => {
+  const withExpression = (expression: string, datasource: unknown = { type: '__expr__', uid: '__expr__' }) =>
+    mutated((d) => {
+      (firstPanel(d).targets as Json[]).push({ refId: 'B', datasource, type: 'math', expression });
+    });
+
+  it('GR1-1 reads $A and ${A} as the query A of the same panel', () => {
+    for (const expression of ['$A * 2', '${A} * 2', '$A / $B']) {
+      const r = lint(withExpression(expression));
+      expect(r.diagnostics, expression).toEqual([]);
+      expect(r.stats.varsUnresolved).toBe(0);
+    }
+  });
+
+  it('GR1-2 still reports a refId the panel does not have', () => {
+    expect(one(lint(withExpression('$A + $C')), 'undefined-variable').message).toContain('"$C"');
+  });
+
+  it('GR1-3 still reports $A in a normal query, and a refId of another panel', () => {
+    expect(ids(lint(withExpression('$A * 2', { type: 'prometheus', uid: 'p' })))).toContain('undefined-variable');
+    const other = withExpression('$A * 2');
+    (firstPanel(other).targets as Json[])[0].refId = 'Q';
+    (other.panels as Json[]).push({ ...firstPanel(clean()), id: 2 });
+    expect(one(lint(other), 'undefined-variable').message).toContain('"$A"');
+  });
+
+  it('GR1-4 a template variable with the same name counts as used', () => {
+    const d = withExpression('$A * 2');
+    d.templating = { list: [{ name: 'A', type: 'custom', query: '1,2' }] };
+    expect(ids(lint(d))).not.toContain('unused-variable');
+  });
+});
+
+describe('GR2: the resource format with a classic dashboard in spec', () => {
+  const resource = (spec: unknown, apiVersion = 'dashboard.grafana.app/v1') => ({
+    apiVersion,
+    kind: 'Dashboard',
+    metadata: { name: 'ops-clean' },
+    spec,
+  });
+  const used = () => {
+    const d = mutated((x) => {
+      x.templating = { list: [{ name: 'job', type: 'custom', query: 'a,b' }] };
+      (firstPanel(x).targets as Json[])[0].expr = 'up{job="$job"}';
+    });
+    delete d.uid;
+    return d;
+  };
+
+  it('GR2-1 checks spec like the classic form and says so', () => {
+    for (const version of ['dashboard.grafana.app/v1', 'dashboard.grafana.app/v1beta1', 'dashboard.grafana.app/v0alpha1']) {
+      const r = lint(resource(used(), version));
+      expect(r.diagnostics, version).toEqual([]);
+      expect(r.parseNotes).toEqual([
+        'This is a Grafana resource (apiVersion, kind, spec). The dashboard in "spec" was unwrapped before linting, and "metadata.name" was read as its uid.',
+      ]);
+    }
+  });
+
+  it('GR2-2 finds the same mistakes as in the classic form', () => {
+    const spec = used();
+    (firstPanel(spec).targets as Json[])[0].expr = 'up{job="$jbo"}';
+    expect(ids(lint(resource(spec))).sort()).toEqual(['undefined-variable', 'unused-variable']);
+  });
+
+  it('GR2-3 leaves the V2 schema as it is today', () => {
+    const r = lint(resource({ title: 'x', elements: {}, layout: {} }, 'dashboard.grafana.app/v2'));
+    expect(r.parseNotes.join(' ')).toContain('may not be a dashboard at all');
+  });
+});

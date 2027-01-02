@@ -63,7 +63,7 @@ export const cronVariants: ToolVariant[] = [
         heading: 'systemd, Kubernetes and GitHub Actions',
         paragraphs: [
           "The systemd timer equivalent is `OnCalendar=minutely` (the same as `*-*-* *:*:00`). Timers never start a second instance of a running service, which removes the overlap problem without `flock`, and `AccuracySec=1s` stops systemd from coalescing the start time.",
-          "In a Kubernetes CronJob, `schedule: \"* * * * *\"` creates a new Job and Pod every minute; set `concurrencyPolicy: Forbid` so a slow run is skipped rather than doubled, and remember that Pod start-up latency eats into a 60-second budget. GitHub Actions accepts the expression but runs scheduled workflows at most every 5 minutes, and only in UTC.",
+          "In a Kubernetes CronJob, `schedule: \"* * * * *\"` creates a new Job and Pod every minute; set `concurrencyPolicy: Forbid` so a slow run is skipped rather than doubled, and remember that Pod start-up latency eats into a 60-second budget. GitHub Actions accepts the expression but runs scheduled workflows at most every 5 minutes, in UTC unless you set a `timezone`.",
         ],
       },
       {
@@ -215,7 +215,7 @@ export const cronVariants: ToolVariant[] = [
       {
         heading: 'systemd, Kubernetes and GitHub Actions',
         paragraphs: [
-          "systemd: `OnCalendar=*:0/30`, or the explicit `*-*-* *:00,30:00`. Kubernetes accepts `schedule: \"*/30 * * * *\"` and, since version 1.27, a `timeZone` field such as `Europe/Berlin` if the half hours must follow a local clock. GitHub Actions runs it in UTC only. Related schedules: every 15 minutes doubles the frequency, every hour halves it.",
+          "systemd: `OnCalendar=*:0/30`, or the explicit `*-*-* *:00,30:00`. Kubernetes accepts `schedule: \"*/30 * * * *\"` and, since version 1.27, a `timeZone` field such as `Europe/Berlin` if the half hours must follow a local clock. GitHub Actions runs it in UTC unless the schedule sets a `timezone`. Related schedules: every 15 minutes doubles the frequency, every hour halves it.",
         ],
       },
     ],
@@ -300,7 +300,7 @@ export const cronVariants: ToolVariant[] = [
         heading: 'Whose midnight?',
         paragraphs: [
           "Cron runs in the timezone of the cron daemon, normally the server's system zone. On a cloud VM or a container image that is very often UTC, so a nightly job written for local midnight in India actually runs at 05:30 IST, and one meant for New York runs at 19:00 or 20:00 the previous evening depending on daylight saving. Check with `timedatectl` or `date`, and set `CRON_TZ=` in the crontab if your cron supports it.",
-          "GitHub Actions schedules are always UTC, and Kubernetes CronJobs use the controller's zone unless the `timeZone` field is set (stable since Kubernetes 1.27).",
+          "GitHub Actions schedules run in UTC unless you add a `timezone` such as `America/New_York`, and Kubernetes CronJobs use the controller's zone unless the `timeZone` field is set (stable since Kubernetes 1.27).",
         ],
       },
       {
